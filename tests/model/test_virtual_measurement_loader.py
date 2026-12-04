@@ -79,6 +79,23 @@ def test_load_signal_calls_resolver_and_patches_metadata_indices() -> None:
     assert (meta.group_index, meta.channel_index) == (0, 1)
 
 
+@pytest.mark.requirement("REQ-VMEAS-145")
+def test_load_signal_uses_attached_name_over_resolver_metadata_name() -> None:
+    def resolver():
+        return (
+            SignalData(timestamps=np.array([0.0, 1.0]), samples=np.array([1.0, 2.0])),
+            SignalMetadata(name="Ramp", unit="m"),
+        )
+
+    loader = VirtualMeasurementLoader(owner_plugin="p")
+    loader.attach(VirtualSignal(name="Ramp 1", resolver=resolver, template=SignalMetadata(name="Ramp 1")))
+
+    _data, meta = loader.load_signal(0, 0)
+
+    assert meta.name == "Ramp 1"
+    assert meta.unit == "m"
+
+
 @pytest.mark.requirement("REQ-VMEAS-150")
 def test_load_signal_wraps_resolver_exception_in_mdf_load_error() -> None:
     def raising_resolver():

@@ -87,7 +87,10 @@ outdated data in a tab that has not been refreshed [REQ-VMEAS-135].
 
 A virtual signal's sample data is obtained by the application only when the
 signal is actually needed for display, rather than eagerly at the time the
-signal is created [REQ-VMEAS-140]. An exception raised while resolving a
+signal is created [REQ-VMEAS-140]. A plotted virtual signal carries
+the name it was attached under, the same name the Signal Browser shows,
+whatever name the metadata returned by its data resolution holds
+[REQ-VMEAS-145]. An exception raised while resolving a
 virtual signal's sample data is caught at the point the application invokes
 the resolution and reported to the user the same way a real signal's read
 failure already is, without crashing the application or affecting any other

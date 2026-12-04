@@ -6685,3 +6685,55 @@ def test_restore_config_resolves_virtual_groups_y_range_and_selection(
     assert merged_arg == [[("derived", virtual)]]
     zoom = deps["plot"].set_zoom_state.call_args.args[0]
     assert zoom.y_ranges == {active: (1.0, 2.0)}
+
+
+# ---------------------------------------------------------------------------
+# Re-applying virtual measurement offsets and labels (#190 M5)
+# ---------------------------------------------------------------------------
+
+def _vm_cfg(registered="Virtual", label="Virtual", offset=0.0, plugin="p"):
+    from mdf_viewer.model.viewer_config import VirtualMeasurementConfig
+    return VirtualMeasurementConfig(plugin=plugin, registered_label=registered, label=label, offset_s=offset)
+
+
+@pytest.mark.requirement("REQ-PLUGIN-640")
+def test_apply_virtual_settings_sets_offset_and_announces_once(ctrl: AppController) -> None:
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    events = []
+    ctrl.events.measurement_offset_changed.connect(lambda e: events.append(e.measurement.offset_s))
+
+    ctrl.apply_virtual_measurement_settings((_vm_cfg(offset=2.5),))
+    ctrl.apply_virtual_measurement_settings((_vm_cfg(offset=2.5),))
+
+    assert m.offset_s == 2.5
+    assert events == [2.5]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-640")
+def test_apply_virtual_settings_reapplies_free_shown_label_only(ctrl: AppController) -> None:
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    other = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Taken", owner_plugin="q")
+
+    ctrl.apply_virtual_measurement_settings((_vm_cfg(label="Taken"),))
+    assert m.label == "Virtual" and other.label == "Taken"
+
+    ctrl.apply_virtual_measurement_settings((_vm_cfg(label="Mine"),))
+    assert m.label == "Mine"
+
+
+@pytest.mark.requirement("REQ-PLUGIN-641")
+def test_apply_virtual_settings_ignores_unmatched_entry(ctrl: AppController) -> None:
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    ctrl.apply_virtual_measurement_settings((
+        _vm_cfg(plugin="gone", offset=9.0), _vm_cfg(registered="Other", offset=9.0),
+    ))
+    assert m.offset_s == 0.0
+
+
+@pytest.mark.requirement("REQ-PLUGIN-640")
+def test_apply_virtual_settings_matches_registered_label_after_disambiguation(ctrl: AppController) -> None:
+    ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="q")
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    assert m.label == "Virtual (2)"
+    ctrl.apply_virtual_measurement_settings((_vm_cfg(label="Virtual (2)", offset=1.0),))
+    assert m.offset_s == 1.0

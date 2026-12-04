@@ -193,6 +193,7 @@ def run(argv: list[str]) -> int:
     from mdf_viewer.logging_config import configure_logging, install_excepthook
     from mdf_viewer.model.mdf_loader import MdfLoader
     from mdf_viewer.plugin_api.loader import PluginLoader, resolve_plugins_dir
+    from mdf_viewer.plugin_api.workspace_state import PluginWorkspaceState
     from mdf_viewer.settings import Settings
     from mdf_viewer.view.main_window import MainWindow
 
@@ -308,6 +309,9 @@ def run(argv: list[str]) -> int:
     # appear/update without restarting — set_controller() below still takes
     # the first snapshot of controller.plugin_registry, but MainWindow
     # refreshes it again itself after every Rescan/Reload from here on.
+    # Plugin workspace state in .mvc files (#190) — queried live, so it
+    # follows Rescan/Reload/enable/disable without re-wiring.
+    plugin_workspace_state = PluginWorkspaceState(plugin_loader.active_plugins)
     window.set_plugin_loader_hooks(
         rescan=plugin_loader.rescan,
         reload_plugin=plugin_loader.reload_one,
@@ -315,6 +319,9 @@ def run(argv: list[str]) -> int:
         list_packages=plugin_loader.list_packages,
         set_plugin_enabled=plugin_loader.set_enabled,
         active_plugin_names_for=plugin_loader.active_plugin_names_for,
+        collect_plugin_state=plugin_workspace_state.collect,
+        restore_plugin_state=plugin_workspace_state.restore,
+        plugin_state_present=plugin_workspace_state.has_state,
     )
 
     window.set_settings(settings)

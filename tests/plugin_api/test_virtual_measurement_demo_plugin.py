@@ -259,3 +259,47 @@ def test_on_measurement_added_prints_the_new_measurement(
     assert "measurement_added: label='Virtual Measurement Demo'" in capsys.readouterr().out
 
     loader.deactivate_all()
+
+
+def _demo_plugin(loader: PluginLoader):
+    return next(p for p, _f in loader.active_plugins() if p.name == "Virtual Measurement Demo")
+
+
+def test_workspace_state_round_trip_rebuilds_the_measurement(
+    qtbot: QtBot, ctrl: AppController,
+) -> None:
+    """#190: saved state rebuilds the measurement with Counter detached and
+    the added ramps, under the same registered label."""
+    loader = PluginLoader(app=ctrl, plugins_dir=REPO_PLUGINS_DIR, app_version="1.0")
+    loader.load_all()
+    plugin = _demo_plugin(loader)
+    assert plugin.save_workspace_state() is None
+
+    plugin._on_create()
+    plugin._on_attach_extra()
+    plugin._on_attach_extra()
+    plugin._on_detach_counter()
+    state = plugin.save_workspace_state()
+    assert state == {"counter": False, "ramps": [1, 2]}
+
+    ctrl.close_all_virtual_measurements()
+    plugin.restore_workspace_state(state)
+
+    m = ctrl.find_virtual_measurement("Virtual Measurement Demo", "Virtual Measurement Demo")
+    assert m is not None
+    names = [ch.name for ch in m.loader.channel_tree()[0].channels]
+    assert names == ["Sine Wave", "Ramp 1", "Ramp 2"]
+    assert plugin.save_workspace_state() == state
+    loader.deactivate_all()
+
+
+def test_workspace_state_none_resets_the_plugin(qtbot: QtBot, ctrl: AppController) -> None:
+    loader = PluginLoader(app=ctrl, plugins_dir=REPO_PLUGINS_DIR, app_version="1.0")
+    loader.load_all()
+    plugin = _demo_plugin(loader)
+    plugin._on_create()
+    ctrl.close_all_virtual_measurements()
+    plugin.restore_workspace_state(None)
+    assert plugin.save_workspace_state() is None
+    assert ctrl.find_virtual_measurement("Virtual Measurement Demo", "Virtual Measurement Demo") is None
+    loader.deactivate_all()

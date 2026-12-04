@@ -44,6 +44,11 @@ Live-test notes:
   not. measurement_added / measurement_offset_changed are printed as they
   arrive — Replace… shows closed then added, and dragging a measurement's
   axis row prints one offset change per drag.
+- Workspace state (#190): Save Workspace stores whether the demo
+  measurement exists, whether Counter is still attached and which Ramp
+  signals were added; Load Workspace / Apply Config rebuild it, so its
+  plotted signals, offset and renamed label come back. Restoring prints a
+  line; a workspace without demo data resets the plugin.
 """
 
 from __future__ import annotations
@@ -84,10 +89,10 @@ def _counter_resolver() -> tuple[SignalData, SignalMetadata]:
     return SignalData(timestamps=timestamps, samples=samples), SignalMetadata(name="Counter", unit="count")
 
 
-def _ramp_resolver(slope: float) -> tuple[SignalData, SignalMetadata]:
+def _ramp_resolver(n: int) -> tuple[SignalData, SignalMetadata]:
     timestamps = np.linspace(0.0, _DURATION_S, _SAMPLE_COUNT)
-    samples = slope * timestamps
-    return SignalData(timestamps=timestamps, samples=samples), SignalMetadata(name="Ramp", unit="")
+    samples = float(n) * timestamps
+    return SignalData(timestamps=timestamps, samples=samples), SignalMetadata(name=f"Ramp {n}", unit="")
 
 
 class VirtualMeasurementDemoPlugin(Plugin):
@@ -103,6 +108,7 @@ class VirtualMeasurementDemoPlugin(Plugin):
         self._context = context
         self._measurement: "VirtualMeasurementLoader | None" = None
         self._counter_signal: "VirtualSignal | None" = None
+        self._extras: list[int] = []
         self._extra_count = 0
         context.register_menu_action("Create Virtual Measurement", self._on_create)
         context.register_menu_action("Attach Extra Signal to Demo Measurement", self._on_attach_extra)
@@ -110,24 +116,64 @@ class VirtualMeasurementDemoPlugin(Plugin):
         context.register_menu_action("List & Read Channels", self._on_list_and_read)
 
     def _on_create(self) -> None:
+        self._build(counter=True, extras=[])
+
+    def _build(self, *, counter: bool, extras: list[int]) -> None:
+        """Create and register the demo measurement: Sine Wave, Counter
+        (unless detached), then one Ramp per number in *extras*. The ramps
+        are attached before registering, so a restored measurement appears
+        complete in a single step."""
         context = self._context
-        sine = context.create_virtual_signal("Sine Wave", _sine_wave_resolver, unit="V")
-        counter = context.create_virtual_signal("Counter", _counter_resolver, unit="count")
         measurement = context.create_virtual_measurement()
-        context.attach_virtual_signal(measurement, sine)
-        context.attach_virtual_signal(measurement, counter)
-        context.register_virtual_measurement(measurement, "Virtual Measurement Demo")
+        context.attach_virtual_signal(
+            measurement, context.create_virtual_signal("Sine Wave", _sine_wave_resolver, unit="V"),
+        )
+        self._counter_signal = None
+        if counter:
+            self._counter_signal = context.create_virtual_signal("Counter", _counter_resolver, unit="count")
+            context.attach_virtual_signal(measurement, self._counter_signal)
         self._measurement = measurement
-        self._counter_signal = counter
+        self._extras = []
+        for n in extras:
+            self._attach_ramp(n)
+        context.register_virtual_measurement(measurement, "Virtual Measurement Demo")
+        self._extra_count = max(extras, default=0)
+
+    def _attach_ramp(self, n: int) -> None:
+        extra = self._context.create_virtual_signal(f"Ramp {n}", lambda: _ramp_resolver(n))
+        self._context.attach_virtual_signal(self._measurement, extra)
+        self._extras.append(n)
 
     def _on_attach_extra(self) -> None:
         if self._measurement is None:
             print("[Virtual Measurement Demo] no measurement created yet — click 'Create Virtual Measurement' first")
             return
         self._extra_count += 1
-        slope = float(self._extra_count)
-        extra = self._context.create_virtual_signal(f"Ramp {self._extra_count}", lambda: _ramp_resolver(slope))
-        self._context.attach_virtual_signal(self._measurement, extra)
+        self._attach_ramp(self._extra_count)
+
+    # -- workspace state (#190) -------------------------------------------
+
+    def save_workspace_state(self) -> "dict | None":
+        if self._measurement is None:
+            return None
+        return {"counter": self._counter_signal is not None, "ramps": list(self._extras)}
+
+    def restore_workspace_state(self, state: "dict | None") -> None:
+        # Load Workspace / Apply Config already closed the old demo
+        # measurement; forget it either way.
+        self._measurement = None
+        self._counter_signal = None
+        self._extras = []
+        self._extra_count = 0
+        if state is None:
+            print("[Virtual Measurement Demo] restore_workspace_state: no demo data, reset")
+            return
+        ramps = [int(n) for n in state.get("ramps", [])]
+        self._build(counter=bool(state.get("counter", True)), extras=ramps)
+        print(
+            f"[Virtual Measurement Demo] restore_workspace_state: rebuilt "
+            f"(counter={self._counter_signal is not None}, ramps={ramps})"
+        )
 
     def _on_detach_counter(self) -> None:
         if self._measurement is None or self._counter_signal is None:

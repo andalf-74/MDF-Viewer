@@ -92,6 +92,20 @@ class WorkspaceSessionController:
         # resolved-and-loaded axis ActiveSignal, returning its tab-bar index
         # (mirrors _on_new_tab() via MainWindow._on_new_xaxis_tab()).
         self._create_xaxis_tab = create_xaxis_tab
+        # #190 — plugin workspace state; set later by set_plugin_state_hooks()
+        # (this object is built before app.py has the plugin loader).
+        self._collect_plugin_state: "Callable[[], tuple] | None" = None
+        self._restore_plugin_state: "Callable[[tuple], list[str]] | None" = None
+
+    def set_plugin_state_hooks(
+        self,
+        collect: "Callable[[], tuple]",
+        restore: "Callable[[tuple], list[str]]",
+    ) -> None:
+        """PluginWorkspaceState.collect/restore (#190), injected via
+        MainWindow.set_plugin_loader_hooks()."""
+        self._collect_plugin_state = collect
+        self._restore_plugin_state = restore
 
     # ------------------------------------------------------------------
     # Save path
@@ -109,10 +123,17 @@ class WorkspaceSessionController:
                 path, self._tab_names(), self._tab_page_splitter_sizes(),
                 tab_specs=self._tab_specs(), active_tab_bar_index=self._tab_widget.currentIndex(),
             )
+            # Plugin state (#190): collect() never raises; a plugin whose
+            # hook fails is left out and named in a warning (REQ-PLUGIN-622).
+            plugin_state, plugin_warnings = (
+                self._collect_plugin_state() if self._collect_plugin_state is not None
+                else ((), [])
+            )
             config = dataclasses.replace(
                 config,
                 window_geometry=self._capture_window_geometry(),
                 splitter_sizes=self._capture_splitter_sizes(),
+                plugin_state=plugin_state,
             )
             ConfigManager.save(config, path, settings.config_path_mode)
         except Exception as exc:
@@ -121,6 +142,12 @@ class WorkspaceSessionController:
         controller.current_config_path = path
         settings.add_recent(path)
         self._show_status(f"Workspace saved to {path.name}", 3000)
+        if plugin_warnings:
+            QMessageBox.warning(
+                self._parent, "Plugin Data Not Saved",
+                "The workspace was saved, but some plugin data could not be:\n\n"
+                + "\n".join(plugin_warnings),
+            )
 
     # ------------------------------------------------------------------
     # Load / apply path
@@ -526,6 +553,22 @@ class WorkspaceSessionController:
             QMessageBox.critical(self._parent, "Load Error", "No measurements could be loaded.")
             return
 
+        controller = self._get_controller()
+
+        # Plugins restore their state, re-registering their virtual
+        # measurements, after the real measurements are loaded and before
+        # any tab is rebuilt or signal placed (#190, REQ-PLUGIN-613) — an
+        # X-axis tab's axis signal is already resolved while its skeleton
+        # is built. Then saved offsets/labels go onto those measurements.
+        plugin_report: list[str] = []
+        with busy_cursor(
+            "Restoring plugin data…", show_status=self._show_status,
+            clear_status=self._clear_status,
+        ):
+            if self._restore_plugin_state is not None:
+                plugin_report = self._restore_plugin_state(config.plugin_state)
+            controller.apply_virtual_measurement_settings(config.virtual_measurements)
+
         resolved_workspaces = self.build_tab_skeletons(list(config.tabs), measurements)
 
         resolved_by_tab, not_found = self.resolve_config_signals_for_tabs(
@@ -533,8 +576,11 @@ class WorkspaceSessionController:
         )
         if not_found:
             SignalsNotFoundDialog(sorted(set(not_found)), self._parent).exec()
+        if plugin_report:
+            QMessageBox.information(
+                self._parent, "Plugin Data", "\n\n".join(plugin_report),
+            )
 
-        controller = self._get_controller()
         controller.restore_config(config, resolved_by_tab, measurements, resolved_workspaces)
 
         # build_tab_skeletons() reproduces config.tabs' exact order in the
@@ -570,6 +616,17 @@ class WorkspaceSessionController:
 
         def obtain(cfg: "ViewerConfig"):
             measurement_configs = list(cfg.measurements)
+            if not measurement_configs and (cfg.plugin_state or cfg.virtual_measurements):
+                # Only plugin data, no file-backed measurement: nothing to
+                # locate (#190, REQ-PLUGIN-645).
+                with busy_cursor(
+                    "Loading session…", show_status=self._show_status,
+                    clear_status=self._clear_status,
+                ):
+                    self.reset_to_single_tab()
+                    return controller.restore_measurements(
+                        [], None, cfg.measurements_synchronized,
+                    )
             if len(measurement_configs) <= 1:
                 # REQ-FILE-065: a session with zero or one measurement still
                 # gets an interactive locate-prompt for a missing file, not

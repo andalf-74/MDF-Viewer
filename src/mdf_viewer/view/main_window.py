@@ -313,6 +313,7 @@ class MainWindow(QMainWindow):
         self._list_packages_hook: Callable[[], list["PluginPackageInfo"]] | None = None
         self._set_plugin_enabled_hook: Callable[[str, bool], "PluginLoadResult"] | None = None
         self._active_plugin_names_for_hook: Callable[[str], list[str]] | None = None
+        self._plugin_state_present_hook: Callable[[], bool] | None = None  # #190
         # A page's presence here is the one place MainWindow distinguishes
         # a non-plot tab from a plot tab (which instead carries
         # .plot_area/.active_signals_table attributes, set by
@@ -1027,6 +1028,10 @@ class MainWindow(QMainWindow):
         list_packages: Callable[[], list["PluginPackageInfo"]] | None = None,
         set_plugin_enabled: Callable[[str, bool], "PluginLoadResult"] | None = None,
         active_plugin_names_for: Callable[[str], list[str]] | None = None,
+        *,
+        collect_plugin_state: "Callable[[], tuple] | None" = None,
+        restore_plugin_state: "Callable[[tuple], list[str]] | None" = None,
+        plugin_state_present: Callable[[], bool] | None = None,
     ) -> None:
         """Supply the callables that drive Rescan/Reload against the real
         PluginLoader (#150) — app.py injects these, mirroring
@@ -1043,6 +1048,10 @@ class MainWindow(QMainWindow):
         self._list_packages_hook = list_packages
         self._set_plugin_enabled_hook = set_plugin_enabled
         self._active_plugin_names_for_hook = active_plugin_names_for
+        # #190 — plugin workspace state (PluginWorkspaceState).
+        self._plugin_state_present_hook = plugin_state_present
+        if collect_plugin_state is not None and restore_plugin_state is not None:
+            self._session.set_plugin_state_hooks(collect_plugin_state, restore_plugin_state)
         self._sync_plugin_ui()
 
     def set_recent_files_provider(
@@ -2757,12 +2766,18 @@ class MainWindow(QMainWindow):
         event.accept()
 
     def _should_prompt_save_on_close(self) -> bool:
-        return (
+        if not (
             self._settings is not None
             and self._settings.prompt_save_config_on_close
             and self._controller is not None
-            and bool(self._controller.active_signals)
-        )
+        ):
+            return False
+        if self._controller.active_signals:
+            return True
+        # An active plugin with workspace state also counts as work worth
+        # saving (#190, REQ-PLUGIN-650); the hook never raises.
+        hook = self._plugin_state_present_hook
+        return hook is not None and hook()
 
     def _on_save_config(self) -> None:
         if self._controller is None:

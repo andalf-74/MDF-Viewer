@@ -6154,3 +6154,174 @@ def test_apply_config_cancel_keeps_virtual_measurements(
     mock_controller.measurements = [MagicMock(owner_plugin=None)]
     _run_apply_config(wired, mock_controller, tmp_path, accept=False)
     mock_controller.close_all_virtual_measurements.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Plugin workspace state wiring (#190 M5)
+# ---------------------------------------------------------------------------
+
+def _plugin_state(name="Calc"):
+    from mdf_viewer.model.viewer_config import PluginStateConfig
+    return PluginStateConfig(plugin=name, folder=name.lower(), state={"k": 1})
+
+
+@pytest.mark.requirement("REQ-PLUGIN-611")
+def test_save_config_to_includes_collected_plugin_state(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.capture_config.return_value = _minimal_config()
+    mock_controller.active_signals = []
+    window._session.set_plugin_state_hooks(lambda: ((_plugin_state(),), []), lambda s: [])
+
+    with patch("mdf_viewer.config_manager.ConfigManager.save") as mock_save:
+        window._save_config_to(tmp_path / "session.mvc")
+
+    assert mock_save.call_args[0][0].plugin_state == (_plugin_state(),)
+
+
+@pytest.mark.requirement("REQ-PLUGIN-622")
+def test_save_config_to_warns_after_saving_when_plugin_data_failed(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.capture_config.return_value = _minimal_config()
+    mock_controller.active_signals = []
+    window._session.set_plugin_state_hooks(lambda: ((), ["Plugin 'Bad': nope"]), lambda s: [])
+
+    with patch("mdf_viewer.config_manager.ConfigManager.save") as mock_save, \
+         patch("mdf_viewer.view.workspace_session_controller.QMessageBox.warning") as warn:
+        window._save_config_to(tmp_path / "session.mvc")
+
+    mock_save.assert_called_once()
+    assert "Plugin 'Bad'" in warn.call_args.args[2]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-613")
+def test_restore_runs_plugin_restore_before_tabs_are_rebuilt(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    order: list[str] = []
+    states = (_plugin_state(),)
+    config = _minimal_config(plugin_state=states)
+
+    def restore(s):
+        order.append("plugins")
+        assert s == states
+        return []
+
+    window._session.set_plugin_state_hooks(lambda: ((), []), restore)
+    mock_controller.apply_virtual_measurement_settings.side_effect = lambda e: order.append("offsets")
+    with patch.object(
+        window._session, "build_tab_skeletons", side_effect=lambda *a: order.append("tabs") or [],
+    ), patch.object(window._session, "resolve_config_signals_for_tabs", return_value=({}, [])):
+        window._session._restore_saved_workspace(
+            config, obtain_measurements=lambda c: [], require_at_least_one_loaded=False,
+            finalize=lambda p: None, source_path=tmp_path / "x.mvc",
+        )
+
+    assert order == ["plugins", "offsets", "tabs"]
+    mock_controller.apply_virtual_measurement_settings.assert_called_once_with(config.virtual_measurements)
+
+
+@pytest.mark.requirement("REQ-PLUGIN-621")
+def test_restore_shows_plugin_report(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    window._session.set_plugin_state_hooks(lambda: ((), []), lambda s: ["kept 'Gone' (folder 'gone')"])
+    with patch.object(window._session, "build_tab_skeletons", return_value=[]), \
+         patch.object(window._session, "resolve_config_signals_for_tabs", return_value=({}, [])), \
+         patch("mdf_viewer.view.workspace_session_controller.QMessageBox.information") as info:
+        window._session._restore_saved_workspace(
+            _minimal_config(), obtain_measurements=lambda c: [], require_at_least_one_loaded=False,
+            finalize=lambda p: None, source_path=tmp_path / "x.mvc",
+        )
+    assert "gone" in info.call_args.args[2]
+
+
+def test_restore_cancelled_does_not_touch_plugins(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    window._controller = mock_controller
+    restore = MagicMock(return_value=[])
+    window._session.set_plugin_state_hooks(lambda: ((), []), restore)
+    window._session._restore_saved_workspace(
+        _minimal_config(), obtain_measurements=lambda c: None, require_at_least_one_loaded=True,
+        finalize=lambda p: None, source_path=tmp_path / "x.mvc",
+    )
+    restore.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-PLUGIN-645")
+def test_load_config_with_only_plugin_data_skips_locate_prompt(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    mvc = tmp_path / "session.mvc"
+    mvc.touch()
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.active_signals = []
+    mock_controller.restore_measurements.return_value = []
+    config = _minimal_config(measurements=(), plugin_state=(_plugin_state(),))
+
+    with patch("mdf_viewer.config_manager.ConfigManager.load", return_value=config), \
+         patch("PyQt6.QtWidgets.QFileDialog.getOpenFileName") as open_dlg, \
+         patch.object(window._session, "build_tab_skeletons", return_value=[]), \
+         patch.object(window._session, "resolve_config_signals_for_tabs", return_value=({}, [])):
+        window._load_config(mvc)
+
+    open_dlg.assert_not_called()
+    assert mock_controller.restore_measurements.call_args.args[0] == []
+    mock_controller.restore_config.assert_called_once()
+
+
+@pytest.mark.requirement("REQ-FILE-065")
+def test_load_config_with_no_measurements_and_no_plugin_data_still_prompts(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    mvc = tmp_path / "session.mvc"
+    mvc.touch()
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.active_signals = []
+    config = _minimal_config(measurements=())
+    with patch("mdf_viewer.config_manager.ConfigManager.load", return_value=config), \
+         patch("mdf_viewer.config_manager.ConfigManager.resolve_measurement_path", return_value=None), \
+         patch("PyQt6.QtWidgets.QFileDialog.getOpenFileName", return_value=("", "")) as open_dlg:
+        window._load_config(mvc)
+    open_dlg.assert_called_once()
+
+
+@pytest.mark.requirement("REQ-PLUGIN-650")
+def test_should_prompt_when_no_signals_but_plugin_state(
+    window: MainWindow, mock_controller: MagicMock
+) -> None:
+    from mdf_viewer.settings import Settings
+    settings = MagicMock(spec=Settings)
+    settings.prompt_save_config_on_close = True
+    window._settings = settings
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    assert not window._should_prompt_save_on_close()
+    window._plugin_state_present_hook = lambda: True
+    assert window._should_prompt_save_on_close()
+    window._plugin_state_present_hook = lambda: False
+    assert not window._should_prompt_save_on_close()
+    window._plugin_state_present_hook = None
+
+
+def test_set_plugin_loader_hooks_forwards_state_hooks_to_session(window: MainWindow) -> None:
+    collect, restore, present = MagicMock(), MagicMock(), MagicMock()
+    window.set_plugin_loader_hooks(
+        rescan=MagicMock(), reload_plugin=MagicMock(), active_plugin_names=lambda: [],
+        collect_plugin_state=collect, restore_plugin_state=restore, plugin_state_present=present,
+    )
+    assert window._session._collect_plugin_state is collect
+    assert window._session._restore_plugin_state is restore
+    assert window._plugin_state_present_hook is present

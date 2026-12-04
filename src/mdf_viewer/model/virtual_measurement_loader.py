@@ -126,7 +126,13 @@ class VirtualMeasurementLoader:
             data, metadata = signal.resolver()
         except Exception as exc:
             raise MdfLoadError(f"Cannot resolve virtual signal '{signal.name}': {exc}") from exc
-        return data, replace(metadata, group_index=group_index, channel_index=channel_index)
+        # The attached name is the signal's identity — shown in the Signal
+        # Browser, saved in workspaces and matched on restore (#190) — so it
+        # wins over whatever name the resolver's metadata carries
+        # (REQ-VMEAS-145).
+        return data, replace(
+            metadata, name=signal.name, group_index=group_index, channel_index=channel_index,
+        )
 
     def close(self) -> None:
         pass

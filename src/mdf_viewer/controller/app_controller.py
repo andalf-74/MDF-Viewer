@@ -1050,6 +1050,44 @@ class AppController:
         index = ref.measurement_index
         return measurements[index] if 0 <= index < len(measurements) else None
 
+    def apply_virtual_measurement_settings(self, entries) -> None:
+        """Re-apply saved offsets and shown labels to the virtual
+        measurements plugins recreated during restore (#190, REQ-PLUGIN-640–642).
+
+        Each entry goes to the first virtual measurement matching
+        (plugin, registered label); an entry without a match is ignored
+        (REQ-PLUGIN-641). A shown label is only re-applied when no other
+        measurement uses it. Runs before any signal is placed, so only the
+        axes, Signal Browser and Info Box need refreshing; each changed
+        offset is announced once via measurement_offset_changed
+        (REQ-PLUGIN-600). Sync only affects drawing, so nothing else is
+        needed for REQ-PLUGIN-642.
+        """
+        changed_offsets: list[LoadedMeasurement] = []
+        relabelled = False
+        for entry in entries:
+            measurement = self.find_virtual_measurement(entry.plugin, entry.registered_label)
+            if measurement is None:
+                continue
+            if measurement.offset_s != entry.offset_s:
+                measurement.offset_s = entry.offset_s
+                changed_offsets.append(measurement)
+            if entry.label and entry.label != measurement.label and not any(
+                m is not measurement and m.label == entry.label for m in self._measurements
+            ):
+                measurement.label = entry.label
+                relabelled = True
+        if not changed_offsets and not relabelled:
+            return
+        if relabelled:
+            self._refresh_signal_browser()
+            self.refresh_display_names()
+        self._refresh_measurement_axes()
+        self._refresh_info_box()
+        for measurement in changed_offsets:
+            self.on_measurement_offset_changed(measurement)
+            self.on_measurement_offset_settled(measurement)
+
     def find_measurement_by_loader(self, loader: object) -> LoadedMeasurement | None:
         """Find the LoadedMeasurement wrapping *loader*, by identity (#162).
 
