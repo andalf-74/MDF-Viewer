@@ -11,6 +11,19 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class VirtualRef:
+    """Identifies the virtual measurement a saved signal belongs to (#190):
+    its owning plugin's `Plugin.name` and the measurement's registered label
+    (REQ-PLUGIN-630) — not its shown label, which can be disambiguated or
+    renamed. A saved reference carrying one is written with
+    `measurement_index == -1`, which every reader treats as "not a real
+    measurement"."""
+
+    plugin: str
+    measurement: str
+
+
+@dataclass(frozen=True)
 class SignalConfig:
     """Display state for one active signal."""
 
@@ -35,6 +48,9 @@ class SignalConfig:
     # Defaults True so a file saved before this field existed loads every
     # signal visible (REQ-FILE-067 forward-compat convention).
     visible: bool = True
+    # Set for a signal from a virtual measurement (#190); measurement_index
+    # is then -1 and is not used.
+    virtual: VirtualRef | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +74,9 @@ class SignalRef:
 
     name: str
     measurement_index: int
+    # Set for a signal from a virtual measurement (#190); measurement_index
+    # is then -1 and is not used.
+    virtual: VirtualRef | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +124,29 @@ class MeasurementConfig:
 
 
 @dataclass(frozen=True)
+class VirtualMeasurementConfig:
+    """One virtual measurement's saved settings (#190, REQ-PLUGIN-640):
+    identified by (plugin, registered_label); `label` is the label shown in
+    the application at save time."""
+
+    plugin: str
+    registered_label: str
+    label: str
+    offset_s: float
+
+
+@dataclass(frozen=True)
+class PluginStateConfig:
+    """One plugin's saved workspace state (#190, REQ-PLUGIN-611), keyed by
+    its `Plugin.name`. `folder` is only used to name the plugin package in
+    messages (REQ-PLUGIN-621); `state` is opaque JSON-safe data."""
+
+    plugin: str
+    folder: str
+    state: dict
+
+
+@dataclass(frozen=True)
 class ViewerConfig:
     """Complete snapshot of an active viewer session — every tab, every
     stripe, and every loaded measurement (#106)."""
@@ -128,3 +170,7 @@ class ViewerConfig:
     # keeps window/splitter geometry out of the Model/Controller's vocabulary.
     window_geometry: dict | None = None                # {x, y, width, height, maximized}
     splitter_sizes: dict | None = None                 # {left, right, content, outer, left_panel, info_drawer}
+    # Plugin workspace state and virtual measurements (#190). Both empty in
+    # a file saved before 2.1 (REQ-FILE-067).
+    plugin_state: tuple[PluginStateConfig, ...] = ()
+    virtual_measurements: tuple[VirtualMeasurementConfig, ...] = ()

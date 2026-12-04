@@ -20,15 +20,20 @@ from pathlib import Path
 from mdf_viewer.errors import ConfigLoadError
 from mdf_viewer.model.viewer_config import (
     MeasurementConfig,
+    PluginStateConfig,
     SignalConfig,
     SignalRef,
     StripeConfig,
     TabConfig,
     ViewerConfig,
+    VirtualMeasurementConfig,
+    VirtualRef,
 )
 
 CONFIG_FILE_FILTER = "MDF Viewer Config (*.mvc);;All Files (*)"
-CONFIG_FORMAT_VERSION = "2.0"
+# 2.1 (#190): plugin_state, virtual_measurements, and "virtual" on saved
+# signal references.
+CONFIG_FORMAT_VERSION = "2.1"
 
 
 class ConfigManager:
@@ -70,13 +75,55 @@ class ConfigManager:
             },
             "window_geometry": config.window_geometry,
             "splitter_sizes": config.splitter_sizes,
+            "plugin_state": {
+                p.plugin: {"folder": p.folder, "state": p.state}
+                for p in config.plugin_state
+            },
+            "virtual_measurements": [
+                {
+                    "plugin": v.plugin,
+                    "registered_label": v.registered_label,
+                    "label": v.label,
+                    "offset_s": v.offset_s,
+                }
+                for v in config.virtual_measurements
+            ],
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     @staticmethod
     def _ref_to_dict(ref: SignalRef) -> dict:
-        return {"name": ref.name, "measurement_index": ref.measurement_index}
+        d = {"name": ref.name, "measurement_index": ref.measurement_index}
+        if ref.virtual is not None:
+            d["virtual"] = ConfigManager._virtual_to_dict(ref.virtual)
+        return d
+
+    @staticmethod
+    def _virtual_to_dict(v: VirtualRef) -> dict:
+        return {"plugin": v.plugin, "measurement": v.measurement}
+
+    @staticmethod
+    def _signal_to_dict(s: SignalConfig) -> dict:
+        d = {
+            "name": s.name,
+            "group_name": s.group_name,
+            "color": list(s.color),
+            "line_width": s.line_width,
+            "line_style": s.line_style,
+            "display_mode": s.display_mode,
+            "marker_shape": s.marker_shape,
+            "step_mode": s.step_mode,
+            "enum_display_table": s.enum_display_table,
+            "enum_display_cursor": s.enum_display_cursor,
+            "enum_display_yaxis": s.enum_display_yaxis,
+            "stripe_index": s.stripe_index,
+            "measurement_index": s.measurement_index,
+            "visible": s.visible,
+        }
+        if s.virtual is not None:
+            d["virtual"] = ConfigManager._virtual_to_dict(s.virtual)
+        return d
 
     @staticmethod
     def _tab_to_dict(t: TabConfig) -> dict:
@@ -84,25 +131,7 @@ class ConfigManager:
             "name": t.name,
             "active_stripe_index": t.active_stripe_index,
             "stripes": [{"name": s.name, "size": s.size} for s in t.stripes],
-            "signals": [
-                {
-                    "name": s.name,
-                    "group_name": s.group_name,
-                    "color": list(s.color),
-                    "line_width": s.line_width,
-                    "line_style": s.line_style,
-                    "display_mode": s.display_mode,
-                    "marker_shape": s.marker_shape,
-                    "step_mode": s.step_mode,
-                    "enum_display_table": s.enum_display_table,
-                    "enum_display_cursor": s.enum_display_cursor,
-                    "enum_display_yaxis": s.enum_display_yaxis,
-                    "stripe_index": s.stripe_index,
-                    "measurement_index": s.measurement_index,
-                    "visible": s.visible,
-                }
-                for s in t.signals
-            ],
+            "signals": [ConfigManager._signal_to_dict(s) for s in t.signals],
             "zoom": {
                 "x_range": list(t.x_range),
                 "y_ranges": [
@@ -233,7 +262,68 @@ class ConfigManager:
             display_name_segments=display_name_segments,
             window_geometry=window_geometry,
             splitter_sizes=splitter_sizes,
+            plugin_state=ConfigManager._parse_plugin_state(data.get("plugin_state")),
+            virtual_measurements=ConfigManager._parse_virtual_measurements(
+                data.get("virtual_measurements")
+            ),
         )
+
+    # -- #190: plugin state and virtual measurements -----------------------
+    # Parsed defensively: a malformed entry is skipped, never a
+    # ConfigLoadError — plugin data must not stop a workspace from opening.
+
+    @staticmethod
+    def _parse_plugin_state(raw) -> tuple[PluginStateConfig, ...]:
+        if not isinstance(raw, dict):
+            return ()
+        result = []
+        for name, entry in raw.items():
+            if not isinstance(name, str) or not name or not isinstance(entry, dict):
+                continue
+            state = entry.get("state")
+            if not isinstance(state, dict):
+                continue
+            folder = entry.get("folder")
+            result.append(PluginStateConfig(
+                plugin=name, folder=folder if isinstance(folder, str) else "", state=state,
+            ))
+        return tuple(result)
+
+    @staticmethod
+    def _parse_virtual_measurements(raw) -> tuple[VirtualMeasurementConfig, ...]:
+        if not isinstance(raw, list):
+            return ()
+        result = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            plugin = entry.get("plugin")
+            registered = entry.get("registered_label")
+            if not isinstance(plugin, str) or not plugin or not isinstance(registered, str):
+                continue
+            label = entry.get("label")
+            try:
+                offset_s = float(entry.get("offset_s", 0.0))
+            except (TypeError, ValueError):
+                offset_s = 0.0
+            result.append(VirtualMeasurementConfig(
+                plugin=plugin,
+                registered_label=registered,
+                label=label if isinstance(label, str) else registered,
+                offset_s=offset_s,
+            ))
+        return tuple(result)
+
+    @staticmethod
+    def _dict_to_virtual(raw) -> VirtualRef | None:
+        """A saved "virtual" key (#190), or None when absent or malformed."""
+        if not isinstance(raw, dict):
+            return None
+        plugin = raw.get("plugin")
+        measurement = raw.get("measurement")
+        if not isinstance(plugin, str) or not plugin or not isinstance(measurement, str):
+            return None
+        return VirtualRef(plugin=plugin, measurement=measurement)
 
     @staticmethod
     def _dict_to_ref(d) -> SignalRef:
@@ -242,7 +332,11 @@ class ConfigManager:
         # to 0, matching every other single-measurement forward-compat
         # default in this format (REQ-FILE-067).
         if isinstance(d, dict):
-            return SignalRef(name=str(d.get("name", "")), measurement_index=int(d.get("measurement_index", 0)))
+            return SignalRef(
+                name=str(d.get("name", "")),
+                measurement_index=int(d.get("measurement_index", 0)),
+                virtual=ConfigManager._dict_to_virtual(d.get("virtual")),
+            )
         return SignalRef(name=str(d), measurement_index=0)
 
     @staticmethod
@@ -334,6 +428,7 @@ class ConfigManager:
             stripe_index=int(s.get("stripe_index", 0)),
             measurement_index=int(s.get("measurement_index", 0)),
             visible=bool(s.get("visible", True)),
+            virtual=ConfigManager._dict_to_virtual(s.get("virtual")),
         )
 
     @staticmethod

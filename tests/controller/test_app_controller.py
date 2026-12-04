@@ -2246,6 +2246,26 @@ def test_add_virtual_measurement_disambiguates_label_collision(ctrl: AppControll
     assert second.label == "Stats (2)"
 
 
+@pytest.mark.requirement("REQ-PLUGIN-630")
+def test_add_virtual_measurement_keeps_registered_label_through_disambiguation(
+    ctrl: AppController,
+) -> None:
+    """The shown label can become "Stats (2)", but the label the plugin
+    registered is kept as the measurement's saved identity (#190)."""
+    ctrl.add_virtual_measurement(_make_virtual_loader(), label="Stats", owner_plugin="test_plugin")
+    second = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Stats", owner_plugin="test_plugin")
+    assert second.label == "Stats (2)"
+    assert second.registered_label == "Stats"
+
+
+@pytest.mark.requirement("REQ-PLUGIN-630")
+def test_registered_label_survives_a_user_rename(ctrl: AppController) -> None:
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Stats", owner_plugin="test_plugin")
+    assert ctrl.rename_measurement(m, "My Stats")
+    assert m.label == "My Stats"
+    assert m.registered_label == "Stats"
+
+
 def test_add_virtual_measurement_sets_primary_when_pool_was_empty(ctrl: AppController) -> None:
     measurement = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Stats", owner_plugin="p")
     assert ctrl.primary_measurement is measurement

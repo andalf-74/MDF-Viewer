@@ -14,11 +14,14 @@ from mdf_viewer.config_manager import CONFIG_FORMAT_VERSION, ConfigManager
 from mdf_viewer.errors import ConfigLoadError
 from mdf_viewer.model.viewer_config import (
     MeasurementConfig,
+    PluginStateConfig,
     SignalConfig,
     SignalRef,
     StripeConfig,
     TabConfig,
     ViewerConfig,
+    VirtualMeasurementConfig,
+    VirtualRef,
 )
 
 
@@ -775,3 +778,135 @@ def test_load_tolerates_missing_optional_signal_fields(tmp_path: Path) -> None:
     assert s.line_width == 1
     assert s.stripe_index == 0
     assert s.measurement_index == 0
+
+
+# ---------------------------------------------------------------------------
+# Plugin workspace state and virtual references (#190, format 2.1)
+# ---------------------------------------------------------------------------
+
+_CALC = VirtualRef(plugin="Signal Calculator", measurement="Calculated Signals")
+
+
+def _vref(name: str) -> SignalRef:
+    return SignalRef(name=name, measurement_index=-1, virtual=_CALC)
+
+
+def test_format_version_is_2_1() -> None:
+    assert CONFIG_FORMAT_VERSION == "2.1"
+
+
+@pytest.mark.requirement("REQ-PLUGIN-630")
+def test_round_trip_virtual_references_everywhere(tmp_path: Path) -> None:
+    tab = _make_tab(
+        signals=(_make_signal(name="Gear", measurement_index=-1, virtual=_CALC),),
+        y_ranges=((_vref("Gear"), (0.0, 6.0)),),
+        merged_groups=((_vref("Gear"), _ref("Speed")),),
+        synced_groups=((_vref("Gear"), _ref("Torque")),),
+        selected_signal=_vref("Gear"),
+        view_type="xaxis",
+        axis_signal=_vref("Distance"),
+    )
+    path = tmp_path / "session.mvc"
+    ConfigManager.save(_make_config(tabs=(tab,)), path)
+    loaded = ConfigManager.load(path).tabs[0]
+
+    assert loaded.signals[0].virtual == _CALC
+    assert loaded.signals[0].measurement_index == -1
+    assert loaded.y_ranges[0][0] == _vref("Gear")
+    assert loaded.merged_groups[0] == (_vref("Gear"), _ref("Speed"))
+    assert loaded.synced_groups[0] == (_vref("Gear"), _ref("Torque"))
+    assert loaded.selected_signal == _vref("Gear")
+    assert loaded.axis_signal == _vref("Distance")
+
+
+def test_real_references_are_written_without_a_virtual_key(tmp_path: Path) -> None:
+    path = tmp_path / "session.mvc"
+    ConfigManager.save(_make_config(), path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    tab = data["tabs"][0]
+    assert "virtual" not in tab["signals"][0]
+    assert "virtual" not in tab["selection"]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-611")
+def test_round_trip_plugin_state(tmp_path: Path) -> None:
+    states = (
+        PluginStateConfig(
+            plugin="Signal Calculator", folder="signal_calculator",
+            state={"calculations": [{"name": "Gear", "formula": "a / b"}], "n": 1},
+        ),
+    )
+    path = tmp_path / "session.mvc"
+    ConfigManager.save(_make_config(plugin_state=states), path)
+    assert ConfigManager.load(path).plugin_state == states
+
+
+@pytest.mark.requirement("REQ-PLUGIN-640")
+def test_round_trip_virtual_measurements(tmp_path: Path) -> None:
+    vms = (
+        VirtualMeasurementConfig(
+            plugin="Signal Calculator", registered_label="Calculated Signals",
+            label="My Calc", offset_s=1.25,
+        ),
+    )
+    path = tmp_path / "session.mvc"
+    ConfigManager.save(_make_config(virtual_measurements=vms), path)
+    assert ConfigManager.load(path).virtual_measurements == vms
+
+
+@pytest.mark.requirement("REQ-FILE-067")
+def test_2_0_file_loads_with_no_plugin_state_or_virtual_data(tmp_path: Path) -> None:
+    path = tmp_path / "old.mvc"
+    path.write_text(json.dumps({
+        "format_version": "2.0",
+        "measurements": [{"path": "/data/test.mf4", "label": "M1", "offset_s": 0.0}],
+        "tabs": [{"name": "Tab 1", "signals": [{"name": "Speed", "measurement_index": 0}],
+                  "selection": {"name": "Speed", "measurement_index": 0}}],
+    }), encoding="utf-8")
+    loaded = ConfigManager.load(path)
+    assert loaded.plugin_state == ()
+    assert loaded.virtual_measurements == ()
+    assert loaded.tabs[0].signals[0].virtual is None
+    assert loaded.tabs[0].selected_signal.virtual is None
+
+
+@pytest.mark.requirement("REQ-FILE-068")
+def test_malformed_plugin_data_is_skipped_not_fatal(tmp_path: Path) -> None:
+    path = tmp_path / "odd.mvc"
+    path.write_text(json.dumps({
+        "format_version": "2.1",
+        "measurements": [],
+        "tabs": [{"name": "Tab 1", "signals": [
+            {"name": "A", "measurement_index": -1, "virtual": "not-a-dict"},
+            {"name": "B", "measurement_index": -1, "virtual": {"plugin": "", "measurement": "x"}},
+        ]}],
+        "plugin_state": {
+            "Good": {"folder": "good", "state": {"k": 1}},
+            "NoState": {"folder": "x"},
+            "BadState": {"folder": "x", "state": [1, 2]},
+            "": {"folder": "x", "state": {}},
+            "NotADict": 5,
+        },
+        "virtual_measurements": [
+            {"plugin": "P", "registered_label": "R", "label": "L", "offset_s": "bad"},
+            {"plugin": "P"},
+            "junk",
+        ],
+    }), encoding="utf-8")
+    loaded = ConfigManager.load(path)
+    assert [p.plugin for p in loaded.plugin_state] == ["Good"]
+    assert loaded.virtual_measurements == (
+        VirtualMeasurementConfig(plugin="P", registered_label="R", label="L", offset_s=0.0),
+    )
+    assert all(s.virtual is None for s in loaded.tabs[0].signals)
+
+
+def test_non_dict_plugin_state_section_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "odd.mvc"
+    path.write_text(json.dumps({
+        "format_version": "2.1", "measurements": [], "tabs": [],
+        "plugin_state": ["wrong"], "virtual_measurements": {"wrong": 1},
+    }), encoding="utf-8")
+    loaded = ConfigManager.load(path)
+    assert loaded.plugin_state == ()
+    assert loaded.virtual_measurements == ()

@@ -988,6 +988,7 @@ class AppController:
             info=loader.measurement_info(),
             label=resolved_label,
             owner_plugin=owner_plugin,
+            registered_label=label,
         )
         self._measurements.append(measurement)
         if self._primary_measurement is None:

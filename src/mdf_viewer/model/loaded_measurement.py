@@ -33,6 +33,13 @@ class LoadedMeasurement:
     # (REQ-VMEAS-210) and the teardown/notification attribution
     # (REQ-PLUGIN-300), rather than two flags that could drift apart.
     owner_plugin: str | None = None
+    # The label the plugin passed when registering a virtual measurement
+    # (#190), before add_virtual_measurement() resolves a clash to "X (2)".
+    # Unlike `label`, it never changes (the user can rename `label`), so
+    # (owner_plugin, registered_label) is what identifies a virtual
+    # measurement in a saved workspace (REQ-PLUGIN-630). None for a real
+    # measurement.
+    registered_label: str | None = None
 
 
 def make_label(index: int, existing_labels: list[str]) -> str:
