@@ -400,6 +400,14 @@ class PreferencesDialog(QDialog):
         )
         signals_layout.addWidget(self._show_only_selected_y_axis)
 
+        self._ast_unit_column = QCheckBox("Show Unit column in the Active Signals Table")
+        self._ast_unit_column.setChecked(self._settings.ast_unit_column_visible)
+        self._ast_unit_column.setToolTip(
+            "Adds a Unit column next to the signal name in every tab's\n"
+            "Active Signals Table. Also available from the table's context menu."
+        )
+        signals_layout.addWidget(self._ast_unit_column)
+
         signals_layout.addSpacing(8)
 
         bg_row = QHBoxLayout()
@@ -450,6 +458,7 @@ class PreferencesDialog(QDialog):
         self._settings.signal_z_order = _Z_ORDER_OPTIONS[self._z_order_combo.currentIndex()][0]
         self._settings.selected_line_boost = self._line_boost.value()
         self._settings.show_only_selected_y_axis = self._show_only_selected_y_axis.isChecked()
+        self._settings.ast_unit_column_visible = self._ast_unit_column.isChecked()
         self._settings.plot_background_color = self._swatch_bg.rgb()
         self._display_name_controls.apply_to_settings(self._settings)
         self._settings.cursor_persistent = self._cursor_persistent.isChecked()

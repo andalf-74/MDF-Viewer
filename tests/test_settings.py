@@ -681,6 +681,28 @@ def test_show_only_selected_y_axis_defaults_on_missing_key(tmp_path: Path) -> No
     assert Settings(path=path).show_only_selected_y_axis is False
 
 
+# ast_unit_column_visible (#196)
+
+
+@pytest.mark.requirement("REQ-PLOT-346")
+def test_ast_unit_column_visible_default_is_false(settings: Settings) -> None:
+    assert settings.ast_unit_column_visible is False
+
+
+@pytest.mark.requirement("REQ-PLOT-346")
+def test_ast_unit_column_visible_persists(settings: Settings) -> None:
+    settings.ast_unit_column_visible = True
+    reloaded = Settings(path=settings._path)
+    assert reloaded.ast_unit_column_visible is True
+
+
+@pytest.mark.requirement("REQ-NFR-020")
+def test_ast_unit_column_visible_defaults_on_missing_key(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text("{}", encoding="utf-8")
+    assert Settings(path=path).ast_unit_column_visible is False
+
+
 # ---------------------------------------------------------------------------
 # keep_signals_on_load
 # ---------------------------------------------------------------------------

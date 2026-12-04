@@ -23,6 +23,7 @@ from mdf_viewer.view.active_signals_table import (
     _COL_COLOR,
     _COL_DELTA,
     _COL_NAME,
+    _COL_UNIT,
     _COL_VISIBLE,
     _elide_display_name,
     _ElidedNameDelegate,
@@ -1314,7 +1315,7 @@ def test_name_column_is_interactive(table: ActiveSignalsTable) -> None:
 def test_cursor_columns_are_interactive(table: ActiveSignalsTable) -> None:
     from PyQt6.QtWidgets import QHeaderView
     hdr = table._header.horizontalHeader()
-    for col in (2, 3, 4):  # _CURSOR_COLS
+    for col in (_COL_C1, _COL_C2, _COL_DELTA):
         assert hdr.sectionResizeMode(col) == QHeaderView.ResizeMode.Interactive
 
 
@@ -2336,3 +2337,104 @@ def test_show_cursor_columns_applies_to_axis_row(table: ActiveSignalsTable) -> N
 def test_header_column_resize_propagates_to_axis_row(table: ActiveSignalsTable) -> None:
     table._header.setColumnWidth(_COL_NAME, 200)
     assert table._axis_row.columnWidth(_COL_NAME) == 200
+
+
+# ---------------------------------------------------------------------------
+# Unit column (#196)
+# ---------------------------------------------------------------------------
+
+def _make_active_with_unit(name: str, unit: str) -> ActiveSignal:
+    active = _make_active(name)
+    active.metadata = SignalMetadata(name=name, unit=unit, group_index=0, channel_index=0)
+    return active
+
+
+@pytest.mark.requirement("REQ-PLOT-344")
+def test_unit_column_sits_after_name_with_unit_header(table: ActiveSignalsTable) -> None:
+    assert _COL_UNIT == _COL_NAME + 1
+    assert table._header.horizontalHeaderItem(_COL_UNIT).text() == "Unit"
+
+
+@pytest.mark.requirement("REQ-PLOT-344")
+def test_unit_column_shows_each_signals_unit(table: ActiveSignalsTable) -> None:
+    table.add_row(_make_active_with_unit("rpm_sig", "rpm"))
+    table.add_row(_make_active_with_unit("bare", ""))
+    seg = table._segments[0]
+    assert seg.item(0, _COL_UNIT).text() == "rpm"
+    assert seg.item(1, _COL_UNIT).text() == ""
+
+
+@pytest.mark.requirement("REQ-PLOT-344")
+def test_axis_row_shows_axis_signal_unit(table: ActiveSignalsTable) -> None:
+    table.set_axis_signal(_make_active_with_unit("speed", "km/h"))
+    assert table._axis_row.item(0, _COL_UNIT).text() == "km/h"
+
+
+@pytest.mark.requirement("REQ-PLOT-346")
+def test_unit_column_hidden_by_default(table: ActiveSignalsTable) -> None:
+    table.add_stripe_segment(_FakeStripe("Stripe 1"))
+    assert table.unit_column_visible is False
+    assert table._header.isColumnHidden(_COL_UNIT)
+    assert table._axis_row.isColumnHidden(_COL_UNIT)
+    assert table._segments[0].isColumnHidden(_COL_UNIT)
+
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_set_unit_column_visible_applies_to_header_axis_row_and_segments(
+    table: ActiveSignalsTable,
+) -> None:
+    table.add_stripe_segment(_FakeStripe("Stripe 1"))
+    table.set_unit_column_visible(True)
+    assert not table._header.isColumnHidden(_COL_UNIT)
+    assert not table._axis_row.isColumnHidden(_COL_UNIT)
+    assert not table._segments[0].isColumnHidden(_COL_UNIT)
+    table.set_unit_column_visible(False)
+    assert table._header.isColumnHidden(_COL_UNIT)
+    assert table._segments[0].isColumnHidden(_COL_UNIT)
+
+
+@pytest.mark.requirement("REQ-PLOT-346")
+def test_segment_created_later_follows_unit_column_setting(table: ActiveSignalsTable) -> None:
+    table.set_unit_column_visible(True)
+    seg = table.add_stripe_segment(_FakeStripe("Stripe 2"))
+    assert not seg.isColumnHidden(_COL_UNIT)
+
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_context_menu_unit_column_action_reflects_state_and_emits(
+    populated: tuple[ActiveSignalsTable, list[ActiveSignal]], qtbot: QtBot,
+) -> None:
+    t, _sigs = populated
+    _select_rows(t, 0)
+    action = next(a for a in _open_context_menu(t).actions() if a.text() == "Show Unit Column")
+    assert action.isCheckable() and not action.isChecked()
+    with qtbot.waitSignal(t.unit_column_toggled, timeout=500) as blocker:
+        action.trigger()
+    assert blocker.args == [True]
+
+    t.set_unit_column_visible(True)
+    action = next(a for a in _open_context_menu(t).actions() if a.text() == "Show Unit Column")
+    assert action.isChecked()
+
+
+@pytest.mark.requirement("REQ-PLOT-347")
+def test_pre_unit_column_widths_map_onto_cursor_columns(table: ActiveSignalsTable) -> None:
+    # Qt reports a hidden column's width as 0 — show them first.
+    table.show_cursor_columns(True)
+    table.set_unit_column_visible(True)
+    default_unit_width = table._header.columnWidth(_COL_UNIT)
+    table.set_column_widths([22, 24, 200, 91, 92, 93])  # saved before #196
+    assert table._header.columnWidth(_COL_NAME) == 200
+    assert table._header.columnWidth(_COL_UNIT) == default_unit_width
+    assert table._header.columnWidth(_COL_C1) == 91
+    assert table._header.columnWidth(_COL_C2) == 92
+    assert table._header.columnWidth(_COL_DELTA) == 93
+
+
+@pytest.mark.requirement("REQ-PLOT-347")
+def test_current_column_widths_round_trip(table: ActiveSignalsTable) -> None:
+    # Qt reports a hidden column's width as 0 — show them first.
+    table.show_cursor_columns(True)
+    table.set_unit_column_visible(True)
+    table.set_column_widths([22, 24, 200, 55, 91, 92, 93])
+    assert table.column_widths() == [22, 24, 200, 55, 91, 92, 93]

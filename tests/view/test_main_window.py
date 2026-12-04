@@ -5954,3 +5954,59 @@ def test_sync_y_axis_ignores_differing_units(window, mock_controller, units) -> 
     signals = _signals_with_units(*units)
     window._on_sync_y_axis_requested(signals)
     mock_controller.on_sync_y_axis_requested.assert_called_once_with(signals)
+
+
+# ---------------------------------------------------------------------------
+# Unit column setting (#196)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_unit_column_toggle_updates_setting_and_every_tab(wired: MainWindow, tmp_path) -> None:
+    from mdf_viewer.settings import Settings
+
+    settings = Settings(path=tmp_path / "settings.json")
+    # The mock controller looks like it has unsaved work; without this,
+    # closeEvent's real "Save Workspace?" box blocks test teardown.
+    settings.prompt_save_config_on_close = False
+    wired.set_settings(settings)
+    wired._on_new_tab()
+    tables = wired._all_active_signals_tables()
+    assert len(tables) == 2
+
+    tables[1].unit_column_toggled.emit(True)
+
+    assert settings.ast_unit_column_visible is True
+    assert all(t.unit_column_visible for t in tables)
+
+
+@pytest.mark.requirement("REQ-PLOT-346")
+def test_tab_created_later_follows_unit_column_setting(wired: MainWindow, tmp_path) -> None:
+    from mdf_viewer.settings import Settings
+
+    settings = Settings(path=tmp_path / "settings.json")
+    # The mock controller looks like it has unsaved work; without this,
+    # closeEvent's real "Save Workspace?" box blocks test teardown.
+    settings.prompt_save_config_on_close = False
+    settings.ast_unit_column_visible = True
+    wired.set_settings(settings)
+    wired._on_new_tab()
+    assert wired._tab_widget.widget(1).active_signals_table.unit_column_visible is True
+
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_preferences_accept_applies_unit_column_to_every_tab(wired: MainWindow, tmp_path) -> None:
+    from mdf_viewer.settings import Settings
+
+    settings = Settings(path=tmp_path / "settings.json")
+    # The mock controller looks like it has unsaved work; without this,
+    # closeEvent's real "Save Workspace?" box blocks test teardown.
+    settings.prompt_save_config_on_close = False
+    wired.set_settings(settings)
+    wired._on_new_tab()
+    settings.ast_unit_column_visible = True  # as PreferencesDialog._apply() would
+    fake_dialog = MagicMock()
+    fake_dialog.exec.return_value = True
+    fake_dialog.current_tab_index = 0
+    with patch("mdf_viewer.view.preferences_dialog.PreferencesDialog", return_value=fake_dialog):
+        wired._on_preferences()
+    assert all(t.unit_column_visible for t in wired._all_active_signals_tables())

@@ -758,6 +758,10 @@ class MainWindow(QMainWindow):
             self._settings.keymap if self._settings else {},
             self._settings.keymap_preset_label if self._settings else "Custom",
         )
+        # Same for the global Unit column setting (#196, REQ-PLOT-346).
+        active_signals_table.set_unit_column_visible(
+            self._settings.ast_unit_column_visible if self._settings else False
+        )
         plot_area.signals_dropped_on_stripe.connect(self._on_add_signals_to_stripe)
         plot_area.active_signals_dropped_on_stripe.connect(
             self._on_active_signals_dropped_to_stripe
@@ -794,6 +798,9 @@ class MainWindow(QMainWindow):
         )
         active_signals_table.shorten_names_toggled.connect(
             self._on_shorten_names_toggled
+        )
+        active_signals_table.unit_column_toggled.connect(
+            self._on_unit_column_toggled
         )
         active_signals_table.merge_y_axis_requested.connect(
             self._on_merge_y_axis_requested
@@ -2636,6 +2643,7 @@ class MainWindow(QMainWindow):
                 self._controller.refresh_signal_browser_view_mode()
                 for table in self._all_active_signals_tables():
                     table.set_shorten_names_enabled(self._settings.display_name_rule_enabled)
+                    table.set_unit_column_visible(self._settings.ast_unit_column_visible)
             self.apply_keymap(self._settings.keymap, self._settings.keymap_preset_label)
 
     def _on_configure_display_names(self, preview_name: str) -> None:
@@ -2655,6 +2663,14 @@ class MainWindow(QMainWindow):
         self._controller.refresh_display_names()
         for table in self._all_active_signals_tables():
             table.set_shorten_names_enabled(enabled)
+
+    def _on_unit_column_toggled(self, visible: bool) -> None:
+        """Context-menu "Show Unit Column" (#196): one global setting,
+        applied to every open tab's table (REQ-PLOT-345)."""
+        if self._settings is not None:
+            self._settings.ast_unit_column_visible = visible
+        for table in self._all_active_signals_tables():
+            table.set_unit_column_visible(visible)
 
     def _on_merge_y_axis_requested(self, signals: list) -> None:
         if self._controller is None:

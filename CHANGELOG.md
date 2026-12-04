@@ -4,6 +4,11 @@ All notable changes to MDF-Viewer are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Active Signals Table: an optional Unit column next to the signal name,
+  switched on from the table's context menu ("Show Unit Column") or
+  Preferences ▸ Signals. Off by default (#196).
+
 ### Fixed
 - Merge Y-Axis / Sync Y-Axis no longer refuse signals whose units differ
   (e.g. `RPM` vs `rpm`); the unit check was dropped and grouping is left

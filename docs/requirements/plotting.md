@@ -777,3 +777,20 @@ context-menu entry falls back to the right-clicked row when nothing is
 selected, mirroring every other Active Signals Table context-menu action
 [REQ-PLOT-342]. A status bar message reports how many names were copied
 [REQ-PLOT-343].
+
+## Unit Column (#196)
+
+The Active Signals Table has an optional Unit column, placed directly
+after the signal name column, showing each signal's engineering unit as
+recorded in the measurement file; a signal without a unit shows an empty
+cell [REQ-PLOT-344]. The pinned X-axis row of an X-Axis Signal tab
+(REQ-XAXIS-030) shows its axis signal's unit in the same column. The
+column is shown or hidden by one application-wide setting, toggled from
+Preferences ▸ Signals or from a checkable "Show Unit Column" entry in the
+Active Signals Table's context menu; changing it from either place
+applies immediately to every open tab's table, and the context-menu check
+state always reflects the current setting [REQ-PLOT-345]. The setting
+persists across application restarts, applies to tabs created later, and
+is off by default [REQ-PLOT-346]. A workspace saved before the Unit column
+existed restores its cursor-value column widths onto the cursor-value
+columns, with the Unit column keeping its default width [REQ-PLOT-347].

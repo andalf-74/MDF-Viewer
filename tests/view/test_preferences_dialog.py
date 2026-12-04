@@ -315,6 +315,29 @@ def test_show_only_selected_y_axis_apply_false_saves_to_settings(
     assert settings.show_only_selected_y_axis is False
 
 
+# ast_unit_column_visible checkbox (#196)
+
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_ast_unit_column_checkbox_initialised_from_settings(
+    qtbot: QtBot, settings: Settings
+) -> None:
+    settings.ast_unit_column_visible = True
+    dlg = PreferencesDialog(settings)
+    qtbot.addWidget(dlg)
+    assert dlg._ast_unit_column.isChecked() is True
+
+
+@pytest.mark.requirement("REQ-PLOT-345")
+def test_ast_unit_column_checkbox_apply_saves_to_settings(
+    dlg: PreferencesDialog, settings: Settings
+) -> None:
+    assert dlg._ast_unit_column.isChecked() is False
+    dlg._ast_unit_column.setChecked(True)
+    dlg._apply()
+    assert settings.ast_unit_column_visible is True
+
+
 # ---------------------------------------------------------------------------
 # signal_browser_view_mode combo (#141)
 # ---------------------------------------------------------------------------

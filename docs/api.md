@@ -526,12 +526,12 @@ One shared ordered list for the whole tab, `self._signals: list[ActiveSignal]` (
 
 ### Column widths (#106)
 
-`column_widths() -> list[int]` / `set_column_widths(widths: list[int])` — every column's width, driven by the one shared header; `set_column_widths()` just resizes the header, and `_on_header_column_resized` (already wired for user drag-resize) mirrors each width to every segment automatically. Used by `MainWindow`/`AppController` to persist/restore per-tab column widths as part of `.mvc` session capture (`TabConfig.ast_column_widths`).
+`column_widths() -> list[int]` / `set_column_widths(widths: list[int])` — every column's width, driven by the one shared header; `set_column_widths()` just resizes the header, and `_on_header_column_resized` (already wired for user drag-resize) mirrors each width to every segment automatically. Used by `MainWindow`/`AppController` to persist/restore per-tab column widths as part of `.mvc` session capture (`TabConfig.ast_column_widths`). The Unit column (#196) was inserted at index 3; a 6-entry list saved before it existed is mapped by skipping index 3, so older cursor-column widths still land on the cursor columns (REQ-PLOT-347). A hidden column reports width 0, which `set_column_widths()` skips, so it keeps its default width. Global on/off lives in `Settings.ast_unit_column_visible` (default `False`), pushed by `MainWindow._wire_tab_view()` (every new tab), `_on_unit_column_toggled()` (context menu, all tabs) and `_on_preferences()` (all tabs).
 
 ### Rename, context menu
 
 - `_rename_segment(seg)` — double-click a segment's name label → `QInputDialog`, mirrors `MainWindow._rename_tab`'s pattern exactly (no controller round-trip; names aren't persisted model state, REQ-PLOT-294).
-- Context menu (`_on_context_menu`), in order: Copy Name(s) (#163) → separator → Remove Signal(s) → Toggle Visibility (#133) → Y Autozoom (#142) → Search… (#110) → separator → Enable/Disable Step Mode (for all) → separator → Shorten Signal Names (checkable) → Display Name Rule… → separator → Merge Y-Axis (n≥2, not already synced) / Sync Y-Axis (n≥2, not already merged) → Remove from merged/synced axis (if any selected signal is grouped) → separator → Move to Stripe submenu (other stripes only) → Move to new Stripe.
+- Context menu (`_on_context_menu`), in order: Copy Name(s) (#163) → separator → Remove Signal(s) → Toggle Visibility (#133) → Y Autozoom (#142) → Search… (#110) → separator → Enable/Disable Step Mode (for all) → separator → Shorten Signal Names (checkable) → Show Unit Column (checkable, #196) → Display Name Rule… → separator → Merge Y-Axis (n≥2, not already synced) / Sync Y-Axis (n≥2, not already merged) → Remove from merged/synced axis (if any selected signal is grouped) → separator → Move to Stripe submenu (other stripes only) → Move to new Stripe.
 
 ### Signal Visibility (#133)
 
@@ -549,11 +549,11 @@ Fixed `_top_size_offset`/`_bottom_size_offset` (header height; button-row height
 
 ### Signals
 
-`selection_changed(object)`, `multi_selection_active(bool)`, `multi_selection_changed(list)`, `remove_requested(list)`, `remove_all_requested()`, `color_change_requested(list, QColor)`, `step_mode_set_requested(list, bool)`, `signals_dropped_on_stripe(list, object, int)`, `order_changed(list)`, `configure_display_names_requested(str)`, `shorten_names_toggled(bool)`, `merge_y_axis_requested(list)`, `sync_y_axis_requested(list)`, `ungroup_y_axis_requested(list)`, `move_to_stripe_requested(list, object)`, `move_to_new_stripe_requested(list)`, `segment_sizes_changed(list)`, `segment_activated(object)` (any mouse-press in a segment, REQ-PLOT-278), `names_copied(int)` (#163), `search_requested(list)` (#110 — "Search…" context-menu entry).
+`selection_changed(object)`, `multi_selection_active(bool)`, `multi_selection_changed(list)`, `remove_requested(list)`, `remove_all_requested()`, `color_change_requested(list, QColor)`, `step_mode_set_requested(list, bool)`, `signals_dropped_on_stripe(list, object, int)`, `order_changed(list)`, `configure_display_names_requested(str)`, `shorten_names_toggled(bool)`, `unit_column_toggled(bool)` (#196), `merge_y_axis_requested(list)`, `sync_y_axis_requested(list)`, `ungroup_y_axis_requested(list)`, `move_to_stripe_requested(list, object)`, `move_to_new_stripe_requested(list)`, `segment_sizes_changed(list)`, `segment_activated(object)` (any mouse-press in a segment, REQ-PLOT-278), `names_copied(int)` (#163), `search_requested(list)` (#110 — "Search…" context-menu entry).
 
 ### Other public methods
 
-`select_signal`, `set_shorten_names_enabled`, `set_group_membership(merged, synced)`, `set_row_color`, `set_name_formatter(formatter)`, `remove_row`, `clear`, `show_cursor_columns`, `set_cursor_column_headers`, `set_delta_column_header`, `update_cursor_values`.
+`select_signal`, `set_shorten_names_enabled`, `set_unit_column_visible(visible)` / `unit_column_visible` (#196 — shows/hides the Unit column on the header, pinned axis row and every segment; a segment created later follows the current state, same as the #177 cursor-column fix), `set_group_membership(merged, synced)`, `set_row_color`, `set_name_formatter(formatter)`, `remove_row`, `clear`, `show_cursor_columns`, `set_cursor_column_headers`, `set_delta_column_header`, `update_cursor_values`.
 
 ## Signal restore dialogs (#101, #105, #109)
 

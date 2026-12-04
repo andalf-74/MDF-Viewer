@@ -55,6 +55,9 @@ DEFAULT_SELECTED_LINE_BOOST = 1
 # Default for "show only the Y-axis of the selected signal" toggle
 DEFAULT_SHOW_ONLY_SELECTED_Y_AXIS = False
 
+# Active Signals Table: show the optional Unit column (#196)
+DEFAULT_AST_UNIT_COLUMN_VISIBLE = False
+
 # Default display name rule settings
 DEFAULT_DISPLAY_NAME_RULE_ENABLED = False
 DEFAULT_DISPLAY_NAME_SEPARATOR = "."
@@ -138,6 +141,7 @@ class Settings:
         self._signal_z_order: str = DEFAULT_SIGNAL_Z_ORDER
         self._selected_line_boost: int = DEFAULT_SELECTED_LINE_BOOST
         self._show_only_selected_y_axis: bool = DEFAULT_SHOW_ONLY_SELECTED_Y_AXIS
+        self._ast_unit_column_visible: bool = DEFAULT_AST_UNIT_COLUMN_VISIBLE
         self._display_name_rule_enabled: bool = DEFAULT_DISPLAY_NAME_RULE_ENABLED
         self._display_name_separator: str = DEFAULT_DISPLAY_NAME_SEPARATOR
         self._display_name_direction: str = DEFAULT_DISPLAY_NAME_DIRECTION
@@ -402,6 +406,15 @@ class Settings:
         self._save()
 
     @property
+    def ast_unit_column_visible(self) -> bool:
+        return self._ast_unit_column_visible
+
+    @ast_unit_column_visible.setter
+    def ast_unit_column_visible(self, value: bool) -> None:
+        self._ast_unit_column_visible = bool(value)
+        self._save()
+
+    @property
     def display_name_rule_enabled(self) -> bool:
         return self._display_name_rule_enabled
 
@@ -567,6 +580,7 @@ class Settings:
             self._signal_z_order = str(data.get("signal_z_order", DEFAULT_SIGNAL_Z_ORDER))
             self._selected_line_boost = max(0, min(5, int(data.get("selected_line_boost", DEFAULT_SELECTED_LINE_BOOST))))
             self._show_only_selected_y_axis = bool(data.get("show_only_selected_y_axis", DEFAULT_SHOW_ONLY_SELECTED_Y_AXIS))
+            self._ast_unit_column_visible = bool(data.get("ast_unit_column_visible", DEFAULT_AST_UNIT_COLUMN_VISIBLE))
             self._display_name_rule_enabled = bool(data.get("display_name_rule_enabled", DEFAULT_DISPLAY_NAME_RULE_ENABLED))
             self._display_name_separator = str(data.get("display_name_separator", DEFAULT_DISPLAY_NAME_SEPARATOR))
             self._display_name_direction = str(data.get("display_name_direction", DEFAULT_DISPLAY_NAME_DIRECTION))
@@ -636,6 +650,7 @@ class Settings:
             self._signal_z_order = DEFAULT_SIGNAL_Z_ORDER
             self._selected_line_boost = DEFAULT_SELECTED_LINE_BOOST
             self._show_only_selected_y_axis = DEFAULT_SHOW_ONLY_SELECTED_Y_AXIS
+            self._ast_unit_column_visible = DEFAULT_AST_UNIT_COLUMN_VISIBLE
             self._display_name_rule_enabled = DEFAULT_DISPLAY_NAME_RULE_ENABLED
             self._display_name_separator = DEFAULT_DISPLAY_NAME_SEPARATOR
             self._display_name_direction = DEFAULT_DISPLAY_NAME_DIRECTION
@@ -685,6 +700,7 @@ class Settings:
                     "signal_z_order": self._signal_z_order,
                     "selected_line_boost": self._selected_line_boost,
                     "show_only_selected_y_axis": self._show_only_selected_y_axis,
+                    "ast_unit_column_visible": self._ast_unit_column_visible,
                     "display_name_rule_enabled": self._display_name_rule_enabled,
                     "display_name_separator": self._display_name_separator,
                     "display_name_direction": self._display_name_direction,

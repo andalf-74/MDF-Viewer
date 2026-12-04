@@ -86,13 +86,17 @@ from mdf_viewer.view_model.active_signal import ActiveSignal
 _COL_VISIBLE = 0
 _COL_COLOR = 1
 _COL_NAME = 2
-_COL_C1 = 3
-_COL_C2 = 4
-_COL_DELTA = 5
-_NUM_COLS = 6
+# Optional unit column (#196), hidden by default. A workspace saved before
+# it existed stores one width fewer — set_column_widths() maps that shape.
+_COL_UNIT = 3
+_COL_C1 = 4
+_COL_C2 = 5
+_COL_DELTA = 6
+_NUM_COLS = 7
+_PRE_UNIT_NUM_COLS = 6
 
 _CURSOR_COLS = (_COL_C1, _COL_C2, _COL_DELTA)
-_HEADERS = ("", "", "Signal", "Cursor 1", "Cursor 2", "Δ")
+_HEADERS = ("", "", "Signal", "Unit", "Cursor 1", "Cursor 2", "Δ")
 
 
 def _centered_cell_widget(widget: QWidget) -> QWidget:
@@ -221,6 +225,11 @@ class _ElidedNameDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+def _unit_text(active: ActiveSignal) -> str:
+    """The Unit column's text: the signal's engineering unit, blank if none."""
+    return active.metadata.unit or ""
+
+
 def _configure_columns(table: QTableWidget) -> None:
     """Column layout shared by the header widget and every per-stripe segment.
 
@@ -236,6 +245,9 @@ def _configure_columns(table: QTableWidget) -> None:
     table.setColumnWidth(_COL_COLOR, 24)
     hdr.setSectionResizeMode(_COL_NAME, QHeaderView.ResizeMode.Interactive)
     table.setColumnWidth(_COL_NAME, 120)
+    hdr.setSectionResizeMode(_COL_UNIT, QHeaderView.ResizeMode.Interactive)
+    table.setColumnWidth(_COL_UNIT, 60)
+    table.setColumnHidden(_COL_UNIT, True)
     for col in _CURSOR_COLS:
         hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         table.setColumnWidth(col, 80)
@@ -398,6 +410,7 @@ class _AxisSignalRow(QTableWidget):
         self.setItem(0, _COL_VISIBLE, _ro_item(""))
         self.setItem(0, _COL_COLOR, _ro_item(""))
         self.setItem(0, _COL_NAME, _ro_item(""))
+        self.setItem(0, _COL_UNIT, _ro_item(""))
         for col in _CURSOR_COLS:
             item = _ro_item("")
             item.setFont(theme.monospace_font())
@@ -406,6 +419,9 @@ class _AxisSignalRow(QTableWidget):
 
     def set_name(self, text: str) -> None:
         self.item(0, _COL_NAME).setText(text)
+
+    def set_unit(self, text: str) -> None:
+        self.item(0, _COL_UNIT).setText(text)
 
     def update_cursor_values(self, c1_text: str, c2_text: str, delta_text: str) -> None:
         for col, text in zip(_CURSOR_COLS, (c1_text, c2_text, delta_text)):
@@ -443,6 +459,8 @@ class ActiveSignalsTable(QWidget):
     configure_display_names_requested = pyqtSignal(str)
     # bool — emitted when the "Shorten Signal Names" toggle is clicked in the context menu
     shorten_names_toggled = pyqtSignal(bool)
+    # bool — context-menu "Show Unit Column" toggled (#196)
+    unit_column_toggled = pyqtSignal(bool)
     # list[ActiveSignal] — emitted when "Merge Y-Axis" is chosen from the context menu
     merge_y_axis_requested = pyqtSignal(list)
     # list[ActiveSignal] — emitted when "Sync Y-Axis" is chosen from the context menu
@@ -506,6 +524,7 @@ class ActiveSignalsTable(QWidget):
         # — stateless, so sharing is safe and avoids one instance per segment.
         self._name_delegate = _ElidedNameDelegate(self)
         self._shorten_names_enabled: bool = False
+        self._unit_column_visible: bool = False
         self._merged_signals: set = set()
         self._synced_signals: set = set()
         self._get_stripes: Callable[[], list] | None = None
@@ -629,6 +648,20 @@ class ActiveSignalsTable(QWidget):
         seg.setCurrentCell(row, 0)
         seg.scrollTo(seg.model().index(row, 0))
 
+    def set_unit_column_visible(self, visible: bool) -> None:
+        """Show or hide the Unit column on the header, the pinned axis row
+        and every segment (#196, REQ-PLOT-344). Also keeps the context
+        menu's "Show Unit Column" check state in sync."""
+        self._unit_column_visible = visible
+        self._header.setColumnHidden(_COL_UNIT, not visible)
+        self._axis_row.setColumnHidden(_COL_UNIT, not visible)
+        for seg in self._segments:
+            seg.setColumnHidden(_COL_UNIT, not visible)
+
+    @property
+    def unit_column_visible(self) -> bool:
+        return self._unit_column_visible
+
     def set_shorten_names_enabled(self, enabled: bool) -> None:
         """Keep the context menu checkbox in sync with the current rule state."""
         self._shorten_names_enabled = enabled
@@ -690,6 +723,7 @@ class ActiveSignalsTable(QWidget):
             self._axis_row.setVisible(False)
             return
         self._axis_row.set_name(f"(X-axis) {self._name_formatter(active)}")
+        self._axis_row.set_unit(_unit_text(active))
         self._axis_row.setVisible(True)
 
     def update_axis_cursor_values(self, c1_text: str, c2_text: str, delta_text: str) -> None:
@@ -842,6 +876,8 @@ class ActiveSignalsTable(QWidget):
         if self._cursor_columns_visible:
             for col in _CURSOR_COLS:
                 seg.setColumnHidden(col, False)
+        # Same reasoning for the optional Unit column (#196).
+        seg.setColumnHidden(_COL_UNIT, not self._unit_column_visible)
         seg.setItemDelegateForColumn(_COL_NAME, self._name_delegate)
         seg.horizontalHeader().hide()
         seg.verticalHeader().setVisible(False)
@@ -958,6 +994,7 @@ class ActiveSignalsTable(QWidget):
         )
         seg.setCellWidget(row, _COL_COLOR, _centered_cell_widget(swatch))
         seg.setItem(row, _COL_NAME, _ro_item(self._name_formatter(active)))
+        seg.setItem(row, _COL_UNIT, _ro_item(_unit_text(active)))
         for col in _CURSOR_COLS:
             item = _ro_item("")
             item.setFont(theme.monospace_font())
@@ -977,7 +1014,14 @@ class ActiveSignalsTable(QWidget):
         """Restore column widths (#106). Setting them on the shared header
         alone is enough — `sectionResized` fires regardless of whether the
         resize was a user drag or programmatic, so `_on_header_column_resized`
-        mirrors each width to every segment automatically."""
+        mirrors each width to every segment automatically.
+
+        A list of the pre-#196 length (no Unit column) is mapped onto the
+        current layout by skipping the Unit column, so an older workspace's
+        cursor-column widths still land on the cursor columns."""
+        widths = list(widths)
+        if len(widths) == _PRE_UNIT_NUM_COLS:
+            widths.insert(_COL_UNIT, 0)  # 0 = keep the default width
         for i, w in enumerate(widths):
             if 0 <= i < self._header.columnCount() and w > 0:
                 self._header.setColumnWidth(i, w)
@@ -1207,6 +1251,14 @@ class ActiveSignalsTable(QWidget):
             lambda checked: self.shorten_names_toggled.emit(checked)
         )
         menu.addAction(shorten_action)
+
+        unit_column_action = QAction("Show Unit Column", self)
+        unit_column_action.setCheckable(True)
+        unit_column_action.setChecked(self._unit_column_visible)
+        unit_column_action.triggered.connect(
+            lambda checked: self.unit_column_toggled.emit(checked)
+        )
+        menu.addAction(unit_column_action)
 
         display_name_action = QAction("Display Name Rule…", self)
         preview_name = selected[0].metadata.name if selected else ""
