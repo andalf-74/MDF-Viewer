@@ -122,6 +122,33 @@ class Plugin:
         (at the end of an axis-row drag), with a fresh view carrying it.
         """
 
+    # ------------------------------------------------------------------
+    # Workspace state (#190) — called directly by the application, not
+    # event handlers (deliberately absent from _EVENT_HANDLER_NAMES).
+    # ------------------------------------------------------------------
+
+    def save_workspace_state(self) -> "dict | None":
+        """Override to store state in a saved workspace (REQ-PLUGIN-610).
+
+        Return a JSON-serializable dict (str keys throughout, no NaN or
+        Infinity), or None to contribute nothing. Called on every save of a
+        workspace, and by the save-on-close prompt to decide whether there
+        is unsaved work (REQ-PLUGIN-650). A raise or an invalid value drops
+        this plugin's state from that save with a warning (REQ-PLUGIN-622).
+        """
+        return None
+
+    def restore_workspace_state(self, state: "dict | None") -> None:
+        """Override to restore state from a loaded workspace (REQ-PLUGIN-612).
+
+        Called exactly once per Load Workspace / Apply Config, with the dict
+        saved under this plugin's name, or None when the workspace holds
+        nothing for it — None means "reset". Runs after the workspace's real
+        measurements are loaded and before any tab is rebuilt or signal
+        placed (REQ-PLUGIN-613): read channels and re-register virtual
+        measurements here, but don't place signals.
+        """
+
     @property
     def is_active(self) -> bool:
         return self._active

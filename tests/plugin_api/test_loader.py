@@ -1119,6 +1119,35 @@ def test_active_plugin_names_for_reflects_live_state(tmp_path: Path) -> None:
     assert sorted(loader.active_plugin_names_for("toolsuite")) == ["A", "B"]
 
 
+def test_active_plugins_returns_instances_with_folder(tmp_path: Path) -> None:
+    """(instance, folder) pairs for PluginWorkspaceState (#190)."""
+    plugins_dir = tmp_path / "plugins"
+    pkg = plugins_dir / "toolsuite"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text(
+        textwrap.dedent("""
+            from mdf_viewer.plugin_api.plugin import Plugin
+
+            class _A(Plugin):
+                name = "A"
+
+                def activate(self, context) -> None:
+                    pass
+
+            PLUGINS = [_A]
+            """),
+        encoding="utf-8",
+    )
+    loader = PluginLoader(app=_make_app(), plugins_dir=plugins_dir)
+    assert loader.active_plugins() == []
+
+    loader.load_all()
+
+    ((instance, folder),) = loader.active_plugins()
+    assert instance.name == "A" and instance.is_active
+    assert folder == "toolsuite"
+
+
 # ---------------------------------------------------------------------------
 # reload_one failure-tracking (#160, F2 fix)
 # ---------------------------------------------------------------------------

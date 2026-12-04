@@ -380,6 +380,11 @@ class PluginLoader:
             result.setdefault(active.entry_path.parent.name, []).append(name)
         return result
 
+    def active_plugins(self) -> list[tuple[Plugin, str]]:
+        """Every active plugin instance with the folder name it was loaded
+        from, in activation order (#190)."""
+        return [(ap.instance, ap.entry_path.parent.name) for ap in self._active.values()]
+
     def active_plugin_names_for(self, folder_name: str) -> list[str]:
         """Every currently active plugin name loaded from *folder_name*,
         queried live (#160) — call this immediately before disabling a

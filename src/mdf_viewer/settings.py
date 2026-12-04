@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import sys
 from pathlib import Path
 from typing import Any
+
+from mdf_viewer.json_safe import is_json_safe as _is_json_safe
 
 logger = logging.getLogger("mdf_viewer.settings")
 
@@ -84,29 +85,6 @@ DEFAULT_PROMPT_SAVE_CONFIG_ON_CLOSE = True
 DEFAULT_LOGGING_ENABLED = True
 DEFAULT_LOGGING_LEVEL = "INFO"
 _VALID_LOGGING_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
-
-
-def _is_json_safe(value: Any) -> bool:
-    """True if *value* is a JSON primitive, or a list/dict built entirely of
-    the same, with plain `str` dict keys throughout (REQ-PLUGIN-411).
-
-    Deliberately stricter than "would `json.dumps()` succeed" — Python's
-    encoder silently stringifies non-`str` dict keys and accepts
-    NaN/Infinity floats rather than raising, either of which would let a
-    value "pass" here and then silently change shape (or become invalid
-    JSON) the next time it round-trips through `_save()`/`_load()`.
-    """
-    if value is None or isinstance(value, (str, bool, int)):
-        return True
-    if isinstance(value, float):
-        return not (math.isnan(value) or math.isinf(value))
-    if isinstance(value, list):
-        return all(_is_json_safe(item) for item in value)
-    if isinstance(value, dict):
-        return all(isinstance(k, str) for k in value) and all(
-            _is_json_safe(v) for v in value.values()
-        )
-    return False
 
 
 def _default_config_path() -> Path:
