@@ -55,6 +55,8 @@ $RECYCLE.BIN/
 *.mdf
 *.dat
 *.mvc
+*.blf
+*.dbc
 !tests/fixtures/*.mf4
 !tests/fixtures/*.mdf
 !tests/fixtures/*.mvc
