@@ -2343,13 +2343,16 @@ class AppController:
         workspace to make "active"); omitted falls back to
         `self._active_tab_index`, correct whenever every tab is a plot tab.
         """
-        from mdf_viewer.model.viewer_config import MeasurementConfig, ViewerConfig
+        from mdf_viewer.model.viewer_config import (
+            MeasurementConfig, ViewerConfig, VirtualMeasurementConfig,
+        )
 
-        # Virtual measurements are excluded from a saved workspace entirely
-        # (REQ-VMEAS-410) — every index below this point is computed
-        # against this filtered list, never the raw pool, or a virtual
-        # measurement sitting earlier in the pool would silently shift
-        # every real measurement's saved index (#147).
+        # Virtual measurements are never listed among the saved file-backed
+        # measurements (REQ-VMEAS-410) — every real index below this point
+        # is computed against this filtered list, never the raw pool, or a
+        # virtual measurement sitting earlier in the pool would silently
+        # shift every real measurement's saved index (#147). Their signals
+        # are saved by virtual reference instead (#190, _saved_location()).
         real_measurements = [m for m in self._measurements if m.owner_plugin is None]
 
         if tab_specs is not None:
@@ -2405,6 +2408,18 @@ class AppController:
             (i for i, m in enumerate(real_measurements) if m is self._primary_measurement), None
         )
 
+        # Each virtual measurement's offset and shown label, identified by
+        # (owner_plugin, registered_label) (#190, REQ-PLUGIN-640).
+        virtual_measurements = tuple(
+            VirtualMeasurementConfig(
+                plugin=m.owner_plugin,
+                registered_label=m.registered_label or m.label,
+                label=m.label,
+                offset_s=m.offset_s,
+            )
+            for m in self._measurements if m.owner_plugin is not None
+        )
+
         if self._settings is not None:
             name_separator = self._settings.display_name_separator
             name_direction = self._settings.display_name_direction
@@ -2425,30 +2440,39 @@ class AppController:
             display_name_separator=name_separator,
             display_name_direction=name_direction,
             display_name_segments=name_segments,
+            virtual_measurements=virtual_measurements,
         )
 
-    def _measurement_index(
+    def _saved_location(
         self, measurement, real_measurements: list[LoadedMeasurement]
-    ) -> int | None:
-        """Identity-match *measurement* against *real_measurements* (#101/#106,
-        filtered to exclude virtual measurements — #147/REQ-VMEAS-430) —
-        never `.index()`/`in`, since `LoadedMeasurement` is a plain
-        `@dataclass` with field-equality `__eq__`, so two distinct
-        measurements loaded from the same path/label/offset would
-        otherwise compare equal.
+    ) -> "tuple[int, VirtualRef | None]":
+        """Where a saved reference to a signal of *measurement* points (#190):
+        `(index, None)` for a real measurement, `(-1, VirtualRef)` for a
+        virtual one (REQ-PLUGIN-630).
 
-        `measurement is None` (legacy single-file mode, pool empty) keeps
-        its original fallback of `0`, unchanged by #147. A *virtual*
-        measurement — found in `self._measurements` but never in
-        *real_measurements* — returns `None`, signaling the caller to
-        exclude whatever referenced it from the saved config entirely,
-        rather than write a wrong or dangling index.
+        The real index is an identity match against *real_measurements*
+        (#101/#106, filtered to exclude virtual measurements — #147,
+        REQ-VMEAS-410) — never `.index()`/`in`, since `LoadedMeasurement`
+        is a plain `@dataclass` with field-equality `__eq__`, so two
+        distinct measurements loaded from the same path/label/offset would
+        otherwise compare equal. `measurement is None` (legacy single-file
+        mode, pool empty) keeps its original fallback of `0`.
+
+        A virtual measurement is identified by its owning plugin and the
+        label that plugin registered it under, never by position, so a
+        virtual measurement earlier in the pool cannot shift a real
+        measurement's saved index (REQ-VMEAS-430).
         """
+        from mdf_viewer.model.viewer_config import VirtualRef
+
         if measurement is None:
-            return 0
+            return 0, None
         if measurement.owner_plugin is not None:
-            return None
-        return next((i for i, m in enumerate(real_measurements) if m is measurement), 0)
+            return -1, VirtualRef(
+                plugin=measurement.owner_plugin,
+                measurement=measurement.registered_label or measurement.label,
+            )
+        return next((i for i, m in enumerate(real_measurements) if m is measurement), 0), None
 
     def _capture_tab(
         self,
@@ -2470,17 +2494,18 @@ class AppController:
         )
         active_stripe_index = stripe_index_of.get(workspace.plot.get_active_stripe(), 0)
 
-        # A signal plotted from a virtual measurement has no slot in
-        # *real_measurements* to be saved against, so it's excluded here
-        # entirely — from signals, zoom y_ranges, axis grouping, and the
-        # selection below — rather than corrupted with a wrong index
-        # (REQ-VMEAS-430, #147).
+        # A signal plotted from a virtual measurement is saved with a virtual
+        # reference instead of a real index (#190, REQ-PLUGIN-630) — in the
+        # signals, zoom y_ranges, axis grouping, selection and axis signal
+        # below alike.
+        def ref(name: str, measurement) -> "SignalRef":
+            midx, virtual = self._saved_location(measurement, real_measurements)
+            return SignalRef(name=name, measurement_index=midx, virtual=virtual)
+
         snapshots = self._snapshot_signals(workspace)
         signal_configs = []
         for snap, active in zip(snapshots, workspace.active):
-            midx = self._measurement_index(active.measurement, real_measurements)
-            if midx is None:
-                continue
+            midx, virtual = self._saved_location(active.measurement, real_measurements)
             stripe = workspace.plot.get_stripe_for_signal(active)
             stripe_idx = stripe_index_of.get(stripe, 0)
             signal_configs.append(SignalConfig(
@@ -2498,31 +2523,19 @@ class AppController:
                 stripe_index=stripe_idx,
                 measurement_index=midx,
                 visible=snap.visible,
+                virtual=virtual,
             ))
 
         zoom = workspace.plot.get_zoom_state(workspace.active)
         x_range = tuple(zoom.x_range)  # type: ignore[arg-type]
-        y_ranges = []
-        for active, yr in zoom.y_ranges.items():
-            midx = self._measurement_index(active.measurement, real_measurements)
-            if midx is None:
-                continue
-            y_ranges.append((SignalRef(name=active.metadata.name, measurement_index=midx), tuple(yr)))
-        y_ranges = tuple(y_ranges)
-
-        def _group_refs(group) -> tuple:
-            """SignalRefs for one merge/sync group, dropping any member
-            belonging to a virtual measurement (REQ-VMEAS-430)."""
-            refs = []
-            for n, m in group:
-                midx = self._measurement_index(m, real_measurements)
-                if midx is not None:
-                    refs.append(SignalRef(name=n, measurement_index=midx))
-            return tuple(refs)
+        y_ranges = tuple(
+            (ref(active.metadata.name, active.measurement), tuple(yr))
+            for active, yr in zoom.y_ranges.items()
+        )
 
         merged_raw, synced_raw = workspace.plot.get_axis_grouping()
-        merged_groups = tuple(g for g in (_group_refs(group) for group in merged_raw) if g)
-        synced_groups = tuple(g for g in (_group_refs(group) for group in synced_raw) if g)
+        merged_groups = tuple(tuple(ref(n, m) for n, m in group) for group in merged_raw if group)
+        synced_groups = tuple(tuple(ref(n, m) for n, m in group) for group in synced_raw if group)
 
         cursor_snap: dict = {}
         if workspace.cursor_ctrl is not None:
@@ -2534,28 +2547,16 @@ class AppController:
             float(cursor_pos_raw[1]),
         )
 
-        selected_midx = (
-            self._measurement_index(workspace.selected.measurement, real_measurements)
+        selected_ref = (
+            ref(workspace.selected.metadata.name, workspace.selected.measurement)
             if workspace.selected is not None else None
         )
-        # A selected signal belonging to a virtual measurement is not saved
-        # either — same exclusion as everything else above (REQ-VMEAS-430).
-        selected_ref = (
-            SignalRef(name=workspace.selected.metadata.name, measurement_index=selected_midx)
-            if selected_midx is not None else None
-        )
 
-        # The axis signal (#86, REQ-XAXIS-080) — same virtual-measurement
-        # exclusion as every other saved signal reference above; REQ-XAXIS-070
-        # allowing a virtual signal as an in-session axis signal is
-        # unrelated to this pre-existing persistence rule.
-        axis_midx = (
-            self._measurement_index(workspace.axis_signal.measurement, real_measurements)
-            if workspace.axis_signal is not None else None
-        )
+        # The axis signal (#86, REQ-XAXIS-080) — a virtual axis signal is
+        # saved with a virtual reference like any other (#190, REQ-PLUGIN-634).
         axis_signal_ref = (
-            SignalRef(name=workspace.axis_signal.metadata.name, measurement_index=axis_midx)
-            if axis_midx is not None else None
+            ref(workspace.axis_signal.metadata.name, workspace.axis_signal.measurement)
+            if workspace.axis_signal is not None else None
         )
 
         kwargs = dict(

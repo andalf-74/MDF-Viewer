@@ -3416,9 +3416,13 @@ def test_capture_config_all_virtual_pool(ctrl: AppController, deps: dict, tmp_pa
 
 
 @pytest.mark.requirement("REQ-VMEAS-430")
-def test_capture_config_excludes_virtual_signals_across_multiple_tabs(
+def test_capture_config_saves_virtual_signals_across_multiple_tabs(
     deps: dict, tmp_path
 ) -> None:
+    """Since #190 a plotted virtual signal is saved, by virtual reference
+    (owning plugin + registered label), in every tab it's plotted in."""
+    from mdf_viewer.model.viewer_config import VirtualRef
+
     ctrl2 = _make_ctrl_with_loaders(deps, [_make_pool_loader()])
     ctrl2.replace_measurements(["a.mf4"])
     virtual_loader = _make_virtual_loader()
@@ -3437,25 +3441,111 @@ def test_capture_config_excludes_virtual_signals_across_multiple_tabs(
 
     config = ctrl2.capture_config(tmp_path / "session.mvc")
 
-    assert config.tabs[0].signals == ()
-    assert config.tabs[1].signals == ()
+    for tab in config.tabs[:2]:
+        (sig,) = tab.signals
+        assert sig.name == "derived"
+        assert sig.measurement_index == -1
+        assert sig.virtual == VirtualRef(plugin="p", measurement="Virtual")
 
 
-@pytest.mark.requirement("REQ-VMEAS-430")
-def test_capture_config_tab_with_only_virtual_signals_saves_with_empty_signals(
+@pytest.mark.requirement("REQ-PLUGIN-630")
+def test_capture_config_virtual_ref_uses_registered_label_not_shown_label(
     ctrl: AppController, deps: dict, tmp_path
 ) -> None:
+    from mdf_viewer.model.viewer_config import VirtualRef
+
+    ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
     virtual_loader = _make_virtual_loader()
     _attach_virtual_signal(virtual_loader)
-    virtual = ctrl.add_virtual_measurement(virtual_loader, label="Virtual", owner_plugin="p")
-    ctrl.add_signal(0, 0, measurement=virtual)
+    second = ctrl.add_virtual_measurement(virtual_loader, label="Virtual", owner_plugin="p")
+    ctrl.rename_measurement(second, "Renamed")
+    ctrl.add_signal(0, 0, measurement=second)
     deps["plot"].get_zoom_state.return_value = _make_zoom_state()
     deps["plot"].get_axis_grouping.return_value = ([], [])
     deps["loader"].is_open = False
 
     config = ctrl.capture_config(tmp_path / "session.mvc")
 
-    assert config.tabs[0].signals == ()
+    assert config.tabs[0].signals[0].virtual == VirtualRef(plugin="p", measurement="Virtual")
+
+
+@pytest.mark.requirement("REQ-PLUGIN-630")
+def test_capture_config_saves_virtual_y_range_groups_and_selection(
+    ctrl: AppController, deps: dict, tmp_path
+) -> None:
+    from mdf_viewer.model.viewer_config import SignalRef, VirtualRef
+    from mdf_viewer.view_model.zoom_state import ZoomState
+
+    virtual_loader = _make_virtual_loader()
+    _attach_virtual_signal(virtual_loader)
+    virtual = ctrl.add_virtual_measurement(virtual_loader, label="Virtual", owner_plugin="p")
+    ctrl.add_signal(0, 0, measurement=virtual)
+    (active,) = ctrl.active_signals
+    ctrl.set_selected_signal(active)
+    deps["plot"].get_zoom_state.return_value = ZoomState(
+        x_range=(0.0, 5.0), y_ranges={active: (1.0, 2.0)}
+    )
+    deps["plot"].get_axis_grouping.return_value = (
+        [[("derived", virtual), ("other", virtual)]],
+        [[("derived", virtual)]],
+    )
+    deps["loader"].is_open = False
+
+    tab = ctrl.capture_config(tmp_path / "session.mvc").tabs[0]
+
+    vref = SignalRef(name="derived", measurement_index=-1, virtual=VirtualRef("p", "Virtual"))
+    assert tab.y_ranges == ((vref, (1.0, 2.0)),)
+    assert tab.merged_groups[0][0] == vref
+    assert tab.synced_groups == ((vref,),)
+    assert tab.selected_signal == vref
+
+
+@pytest.mark.requirement("REQ-PLUGIN-634")
+def test_capture_config_saves_virtual_axis_signal(
+    ctrl: AppController, deps: dict, tmp_path
+) -> None:
+    from mdf_viewer.model.viewer_config import SignalRef, VirtualRef
+
+    virtual = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    deps["plot"].get_zoom_state.return_value = _make_zoom_state()
+    deps["plot"].get_axis_grouping.return_value = ([], [])
+    axis = _make_active(name="distance", measurement=virtual)
+    ctrl.create_xaxis_tab(deps["plot"], deps["table"], axis)
+
+    config = ctrl.capture_config(tmp_path / "session.mvc")
+
+    assert config.tabs[1].axis_signal == SignalRef(
+        name="distance", measurement_index=-1, virtual=VirtualRef("p", "Virtual"),
+    )
+
+
+@pytest.mark.requirement("REQ-PLUGIN-640")
+def test_capture_config_saves_virtual_measurement_offset_and_labels(
+    ctrl: AppController, deps: dict, tmp_path
+) -> None:
+    from mdf_viewer.model.viewer_config import VirtualMeasurementConfig
+
+    m = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    ctrl.rename_measurement(m, "Mine")
+    m.offset_s = 2.5
+    deps["plot"].get_zoom_state.return_value = _make_zoom_state()
+    deps["plot"].get_axis_grouping.return_value = ([], [])
+    deps["loader"].is_open = False
+
+    config = ctrl.capture_config(tmp_path / "session.mvc")
+
+    assert config.virtual_measurements == (
+        VirtualMeasurementConfig(plugin="p", registered_label="Virtual", label="Mine", offset_s=2.5),
+    )
+
+
+@pytest.mark.requirement("REQ-VMEAS-410")
+def test_capture_config_real_only_pool_has_no_virtual_measurements(
+    ctrl: AppController, deps: dict, tmp_path
+) -> None:
+    deps["plot"].get_zoom_state.return_value = _make_zoom_state()
+    deps["plot"].get_axis_grouping.return_value = ([], [])
+    assert ctrl.capture_config(tmp_path / "session.mvc").virtual_measurements == ()
 
 
 @pytest.mark.requirement("REQ-VMEAS-410")
