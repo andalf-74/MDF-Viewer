@@ -2659,18 +2659,10 @@ class MainWindow(QMainWindow):
     def _on_merge_y_axis_requested(self, signals: list) -> None:
         if self._controller is None:
             return
-        units = {s.metadata.unit for s in signals}
-        if len(units) > 1:
-            self.show_status("Cannot merge axis: selected signals have different units.", log=False)
-            return
         self._controller.on_merge_y_axis_requested(signals)
 
     def _on_sync_y_axis_requested(self, signals: list) -> None:
         if self._controller is None:
-            return
-        units = {s.metadata.unit for s in signals}
-        if len(units) > 1:
-            self.show_status("Cannot sync axes: selected signals have different units.", log=False)
             return
         self._controller.on_sync_y_axis_requested(signals)
 

@@ -4,6 +4,11 @@ All notable changes to MDF-Viewer are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Merge Y-Axis / Sync Y-Axis no longer refuse signals whose units differ
+  (e.g. `RPM` vs `rpm`); the unit check was dropped and grouping is left
+  to the user (#197).
+
 ## [2.3.6] - 2026-08-19
 
 ### Fixed

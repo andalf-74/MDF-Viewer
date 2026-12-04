@@ -1238,7 +1238,7 @@ class PlotStripe(QWidget):
         """Merge signals into one shared ViewBox and a single neutral Y-axis.
 
         If any of the signals are already in a merged group, their whole group
-        is merged in. Mismatched-unit validation is done by the caller.
+        is merged in. Signals with different units may be merged (#197).
         """
         signals = [s for s in signals if s in self._data]
         if len(signals) < 2:
@@ -1398,7 +1398,7 @@ class PlotStripe(QWidget):
         """Sync Y-axes: when one signal's Y range changes, all synced peers follow.
 
         If any of the signals are already in a synced group, the groups are combined.
-        Mismatched-unit validation is done by the caller.
+        Signals with different units may be synced (#197).
         """
         signals = [s for s in signals if s in self._data]
         if len(signals) < 2:

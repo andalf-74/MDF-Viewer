@@ -70,7 +70,7 @@ described in "Update Checker converted to a plugin (#76)" below.
 
 A few terms that read as synonyms on a skim but mean different things (#138):
 
-- **Engineering unit** — a signal's physical unit as recorded in the MDF file (V, °C, ...); used for mismatched-unit validation in `PlotStripe.merge_signals`/`sync_signals`.
+- **Engineering unit** — a signal's physical unit as recorded in the MDF file (V, °C, ...); shown in the Signal Info Box; not compared when merging or syncing Y-axes (the old plain-string mismatch check was dropped in #197, since it rejected e.g. `RPM` vs `rpm`).
 - **Display unit** — one independent Y-autorange/swimlane target within a stripe: an ungrouped signal, a Merged group, or a Synced group (`PlotStripe._display_units()`). Not a physical unit — a grouping concept, unrelated to "engineering unit" despite the shared word.
 - **Segment** — an Active Signals Table's per-stripe UI container, always 1:1 with a `PlotStripe` (`_add_segment`/`_segment_for_stripe`). A second name for a stripe's own AST-side representation, not a distinct structural concept — see "Per-Stripe Active Signals Table (#100)" below.
 - **Stripe** — one `PlotStripe`: an independent plot pane with its own Y-axes, sharing the tab's one X-axis and cursor pair with every other stripe.

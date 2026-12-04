@@ -5923,3 +5923,34 @@ def test_on_preferences_remembers_tab_index_when_accepted(window: MainWindow, tm
     ), patch("mdf_viewer.logging_config.configure_logging"):
         window._on_preferences()
     assert window._preferences_last_tab_index == 1
+
+
+# ---------------------------------------------------------------------------
+# Merge/Sync Y-Axis ignore units (#197)
+# ---------------------------------------------------------------------------
+
+def _signals_with_units(*units: str) -> list[MagicMock]:
+    signals = []
+    for unit in units:
+        s = MagicMock()
+        s.metadata.unit = unit
+        signals.append(s)
+    return signals
+
+
+@pytest.mark.requirement("REQ-PLOT-039")
+@pytest.mark.parametrize("units", [("RPM", "rpm"), ("V", "°C"), ("km/h", "")])
+def test_merge_y_axis_ignores_differing_units(window, mock_controller, units) -> None:
+    window._controller = mock_controller
+    signals = _signals_with_units(*units)
+    window._on_merge_y_axis_requested(signals)
+    mock_controller.on_merge_y_axis_requested.assert_called_once_with(signals)
+
+
+@pytest.mark.requirement("REQ-PLOT-039")
+@pytest.mark.parametrize("units", [("RPM", "rpm"), ("V", "°C"), ("km/h", "")])
+def test_sync_y_axis_ignores_differing_units(window, mock_controller, units) -> None:
+    window._controller = mock_controller
+    signals = _signals_with_units(*units)
+    window._on_sync_y_axis_requested(signals)
+    mock_controller.on_sync_y_axis_requested.assert_called_once_with(signals)

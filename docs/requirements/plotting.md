@@ -77,7 +77,10 @@ whole restore [REQ-PLOT-036]. The context-menu actions that request these
 relationships are labeled "Merge Y-Axis" and "Sync Y-Axis"
 [REQ-PLOT-037]. A Merged or Synced group's members must all belong to the
 same plot stripe (see "Plot Stripes" below); merging or syncing is only
-offered between signals that already share a stripe [REQ-PLOT-038].
+offered between signals that already share a stripe [REQ-PLOT-038]. Merging
+or syncing goes ahead regardless of the target signals' units, including
+units that differ only in case (e.g. "RPM" and "rpm") or a signal with
+no unit; grouping sensibly is left to the user [REQ-PLOT-039].
 
 ## Signal Selection and Z-Order
 
