@@ -1116,7 +1116,7 @@ The `docs/release.md` checklist covers it. The stubs need:
 
 `plugin-context.md` also gains the GUI-thread-only, no-replay and Replace…-ordering notes.
 
-### Plugin Workspace State (#190) — designed, not yet implemented
+### Plugin Workspace State (#190)
 
 Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PLUGIN-610–650; `virtual-measurements.md` REQ-VMEAS-410/420/430 (revised); `file-handling.md` REQ-FILE-061/070. Grill-me decisions are on #190 as a comment. One Plan-agent review (2026-12-04) found 2 blocking issues, both about measurement identity and pool state, plus several should-fix ones; all are folded in below. Plugin tab-type content is out of scope (#198).
 
@@ -1161,6 +1161,11 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 - The close prompt and the following save each call `save_workspace_state()`.
 
 **Tests that change.** `test_app_controller.py`'s REQ-VMEAS-430 tests flip, since virtual signals are now saved. The REQ-VMEAS-410 tests stay: a virtual measurement is still never in the measurement list or Primary.
+
+**Implementation (2026-12-04), six commits, each milestone below.** Followed the design with two additions found on the way:
+- `recording_deactivation_hooks()` in `plugin_api/workspace_state.py` wraps `PluginLoader.reload_one`/`set_enabled` in `app.py`, rather than separate wrapper functions in `app.py`, so it can be tested without Qt.
+- Reload changed during the M6 live test (REQ-PLUGIN-647, split from 646). Recording a reloaded plugin's state for later saves, as for Disable, left the measurement invisible until the next load while the save still contained it, and work done after the reload was ignored. Reload now hands the taken state straight to the fresh copy's `restore_workspace_state()`, and the plugin is asked normally afterwards. A kept entry (e.g. from a failed restore) is handed back the same way, so reloading fixed plugin code retries it. A reload that fails, or a hand-back that raises, keeps the state as for Disable.
+- Live-testing M5 found that a plotted virtual signal took its name from the metadata its resolver returned, not the name it was attached under. The demo plugin's Ramp resolver returned "Ramp" for "Ramp 1", so the workspace saved the wrong name and the signal was never restored. `VirtualMeasurementLoader.load_signal()` now forces the attached name (REQ-VMEAS-145).
 
 **Milestones (riskiest first):**
 1. Identity and model: `registered_label`, `VirtualRef`, the new config types, format 2.1, defensive parsing; round-trip tests, plus loading a 2.0 file.

@@ -8,6 +8,12 @@ All notable changes to MDF-Viewer are documented in this file.
 - Active Signals Table: an optional Unit column next to the signal name,
   switched on from the table's context menu ("Show Unit Column") or
   Preferences ▸ Signals. Off by default (#196).
+- Workspaces now keep plugin data: a plugin can store its own state in a
+  saved `.mvc` workspace and get it back on load, and signals plotted from
+  a plugin's virtual measurements are saved and placed back with their
+  settings, offset and label. A plugin that isn't available when the
+  workspace is loaded keeps its data for later saves, and you're told
+  which one (#190).
 
 ### Fixed
 - Merge Y-Axis / Sync Y-Axis no longer refuse signals whose units differ

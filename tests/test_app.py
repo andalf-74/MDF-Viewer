@@ -152,9 +152,17 @@ def test_run_wires_plugin_loader_hooks_to_the_real_loader(app_mocks) -> None:
 
     kwargs["set_plugin_enabled"]("some_folder", False)
     app_mocks["plugin_loader"].set_enabled.assert_called_once_with("some_folder", False)
-
-    kwargs["active_plugin_names_for"]("some_folder")
+    # Disabling first asks which plugins of the folder to record (#190).
     app_mocks["plugin_loader"].active_plugin_names_for.assert_called_once_with("some_folder")
+
+    kwargs["active_plugin_names_for"]("other_folder")
+    app_mocks["plugin_loader"].active_plugin_names_for.assert_called_with("other_folder")
+
+    # #190 — plugin workspace state hooks, backed by the real loader.
+    app_mocks["plugin_loader"].active_plugins.return_value = []
+    assert kwargs["collect_plugin_state"]() == ((), [])
+    assert kwargs["restore_plugin_state"](()) == []
+    assert kwargs["plugin_state_present"]() is False
 
 
 # ---------------------------------------------------------------------------

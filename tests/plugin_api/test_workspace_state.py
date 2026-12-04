@@ -251,3 +251,147 @@ def test_record_before_deactivate_with_no_state_or_unknown_plugin_records_nothin
     ws.record_before_deactivate("B")
     ws.record_before_deactivate("Nobody")
     assert ws.collect()[0] == ()
+
+
+# -- recording_deactivation_hooks (REQ-PLUGIN-646) ----------------------------
+
+def _hooks(active):
+    from mdf_viewer.plugin_api.workspace_state import recording_deactivation_hooks
+
+    ws = PluginWorkspaceState(active)
+    calls = []
+
+    def reload_one(name):
+        calls.append(("reload", name))
+        active.items = [(p, f) for p, f in active.items if p.name != name]
+        return True
+
+    def set_enabled(folder, enabled):
+        calls.append(("enabled", folder, enabled))
+        if not enabled:
+            active.items = [(p, f) for p, f in active.items if f != folder]
+        return "result"
+
+    def names_for(folder):
+        return [p.name for p, f in active.items if f == folder]
+
+    reload_plugin, set_plugin_enabled = recording_deactivation_hooks(ws, reload_one, set_enabled, names_for)
+    return ws, calls, reload_plugin, set_plugin_enabled
+
+
+def _reloading(active, fresh, *, ok=True):
+    """reload_one stand-in: replaces the plugin named like *fresh* with
+    *fresh* (or removes it when *ok* is False)."""
+    def reload_one(name):
+        active.items = [(p, f) for p, f in active.items if p.name != name]
+        if ok:
+            active.items.append((fresh, fresh.name.lower() + "_folder"))
+        return ok
+    return reload_one
+
+
+def _reload_hook(active, reload_one):
+    from mdf_viewer.plugin_api.workspace_state import recording_deactivation_hooks
+    ws = PluginWorkspaceState(active)
+    hook, _ = recording_deactivation_hooks(ws, reload_one, lambda f, e: None, lambda f: [])
+    return ws, hook
+
+
+@pytest.mark.requirement("REQ-PLUGIN-647")
+def test_reload_hands_state_to_fresh_copy_and_then_asks_it_normally() -> None:
+    old = _plugin("A", save={"work": 1})
+    fresh = _plugin("A", save={"work": 2})
+    active = _Active(old)
+    ws, reload_plugin = _reload_hook(active, _reloading(active, fresh))
+
+    assert reload_plugin("A") is True
+
+    assert fresh.restored == [{"work": 1}]
+    assert ws.collect()[0] == (_cfg("A", {"work": 2}),)
+    assert fresh.save_calls == 1
+
+
+@pytest.mark.requirement("REQ-PLUGIN-647")
+def test_reload_with_no_state_restores_nothing() -> None:
+    old, fresh = _plugin("A", save=None), _plugin("A", save=None)
+    active = _Active(old)
+    ws, reload_plugin = _reload_hook(active, _reloading(active, fresh))
+    reload_plugin("A")
+    assert fresh.restored == []
+    assert ws.collect()[0] == ()
+
+
+@pytest.mark.requirement("REQ-PLUGIN-647")
+def test_failed_reload_keeps_state_for_later_saves() -> None:
+    old = _plugin("A", save={"work": 1})
+    active = _Active(old)
+    ws, reload_plugin = _reload_hook(active, _reloading(active, None, ok=False))
+
+    assert reload_plugin("A") is False
+    assert ws.collect()[0] == (_cfg("A", {"work": 1}),)
+
+
+@pytest.mark.requirement("REQ-PLUGIN-647")
+def test_reload_whose_restore_raises_keeps_state_unchanged() -> None:
+    old = _plugin("A", save={"work": 1})
+    fresh = _plugin("A", save={"other": 1}, restore_raises=True)
+    active = _Active(old)
+    ws, reload_plugin = _reload_hook(active, _reloading(active, fresh))
+
+    reload_plugin("A")
+
+    assert ws.collect()[0] == (_cfg("A", {"work": 1}),)
+    assert fresh.save_calls == 0
+
+
+@pytest.mark.requirement("REQ-PLUGIN-647")
+def test_reload_hands_back_a_previously_kept_entry_and_clears_it_on_success() -> None:
+    """A plugin whose restore failed at load: after a reload (e.g. fixed
+    code) the kept blob is retried on the fresh copy."""
+    old = _plugin("A", restore_raises=True)
+    fresh = _plugin("A", save={"fixed": 1})
+    active = _Active(old)
+    ws, reload_plugin = _reload_hook(active, _reloading(active, fresh))
+    ws.restore((_cfg("A", {"orig": 1}),))
+
+    reload_plugin("A")
+
+    assert fresh.restored == [{"orig": 1}]
+    assert ws.collect()[0] == (_cfg("A", {"fixed": 1}),)
+
+
+@pytest.mark.requirement("REQ-PLUGIN-646")
+def test_disable_hook_records_every_plugin_of_the_folder() -> None:
+    a, b = _plugin("A", save={"a": 1}), _plugin("B", save={"b": 1})
+    active = _Active(a, b)
+    active.items = [(a, "suite"), (b, "suite")]
+    ws, calls, _, set_plugin_enabled = _hooks(active)
+
+    assert set_plugin_enabled("suite", False) == "result"
+    assert calls == [("enabled", "suite", False)]
+    assert ws.collect()[0] == (
+        _cfg("A", {"a": 1}, folder="suite"), _cfg("B", {"b": 1}, folder="suite"),
+    )
+
+
+def test_enable_hook_records_nothing() -> None:
+    a = _plugin("A", save={"a": 1})
+    active = _Active(a)
+    ws, calls, _, set_plugin_enabled = _hooks(active)
+    set_plugin_enabled("a_folder", True)
+    assert a.save_calls == 0
+    assert calls == [("enabled", "a_folder", True)]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-650")
+def test_has_state_counts_state_recorded_at_a_mid_session_disable() -> None:
+    a = _plugin("A", save={"work": 1})
+    active = _Active(a)
+    ws = PluginWorkspaceState(active)
+    ws.record_before_deactivate("A")
+    active.items.clear()
+
+    assert ws.has_state() is True
+
+    ws.restore(())
+    assert ws.has_state() is False

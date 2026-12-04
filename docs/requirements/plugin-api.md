@@ -918,17 +918,26 @@ measurement file [REQ-PLUGIN-645].
 
 ### Disabling or reloading a plugin mid-session
 
-Immediately before an active plugin is disabled (REQ-PLUGIN-481) or
-reloaded (REQ-PLUGIN-370), its `save_workspace_state()` result is recorded,
-and that recorded state is written into every later save of the current
-workspace in place of asking the plugin, until another workspace is loaded
-[REQ-PLUGIN-646]. (Without this, disabling a plugin would silently drop its
-work from the next save, which REQ-PLUGIN-620 rules out for a plugin that
-was already missing at load time.)
+Immediately before an active plugin is disabled (REQ-PLUGIN-481), its
+`save_workspace_state()` result is recorded, and that recorded state is
+written into every later save of the current workspace in place of asking
+the plugin, until another workspace is loaded [REQ-PLUGIN-646]. (Without
+this, disabling a plugin would silently drop its work from the next save,
+which REQ-PLUGIN-620 rules out for a plugin that was already missing at
+load time.) When an active plugin is reloaded (REQ-PLUGIN-370), its
+`save_workspace_state()` result is taken immediately before the reload and
+passed to the reloaded plugin's `restore_workspace_state()` once it is
+active again, after which the plugin is asked normally on later saves; if
+the plugin is not active after the reload, or that restore raises, the
+taken state is kept and written back on later saves as for a disabled
+plugin [REQ-PLUGIN-647]. (Signals that were plotted from the plugin's
+virtual measurements stay removed after a reload.)
 
 ### Prompting to save on close
 
 When the "prompt to save on close" preference is enabled, closing the
 application also asks to save when no signal is active but at least one
-active plugin's `save_workspace_state()` returns state; a hook that
-raises counts as returning no state for this decision [REQ-PLUGIN-650].
+active plugin's `save_workspace_state()` returns state, or state was
+recorded for a plugin disabled during the session (REQ-PLUGIN-646); a hook
+that raises counts as returning no state for this decision
+[REQ-PLUGIN-650].

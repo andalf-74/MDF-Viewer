@@ -193,7 +193,9 @@ def run(argv: list[str]) -> int:
     from mdf_viewer.logging_config import configure_logging, install_excepthook
     from mdf_viewer.model.mdf_loader import MdfLoader
     from mdf_viewer.plugin_api.loader import PluginLoader, resolve_plugins_dir
-    from mdf_viewer.plugin_api.workspace_state import PluginWorkspaceState
+    from mdf_viewer.plugin_api.workspace_state import (
+        PluginWorkspaceState, recording_deactivation_hooks,
+    )
     from mdf_viewer.settings import Settings
     from mdf_viewer.view.main_window import MainWindow
 
@@ -312,12 +314,20 @@ def run(argv: list[str]) -> int:
     # Plugin workspace state in .mvc files (#190) — queried live, so it
     # follows Rescan/Reload/enable/disable without re-wiring.
     plugin_workspace_state = PluginWorkspaceState(plugin_loader.active_plugins)
+    # Reload and Disable record a plugin's state just before deactivating
+    # it, so its work isn't dropped from the next save (REQ-PLUGIN-646).
+    reload_plugin, set_plugin_enabled = recording_deactivation_hooks(
+        plugin_workspace_state,
+        plugin_loader.reload_one,
+        plugin_loader.set_enabled,
+        plugin_loader.active_plugin_names_for,
+    )
     window.set_plugin_loader_hooks(
         rescan=plugin_loader.rescan,
-        reload_plugin=plugin_loader.reload_one,
+        reload_plugin=reload_plugin,
         active_plugin_names=plugin_loader.active_plugin_names,
         list_packages=plugin_loader.list_packages,
-        set_plugin_enabled=plugin_loader.set_enabled,
+        set_plugin_enabled=set_plugin_enabled,
         active_plugin_names_for=plugin_loader.active_plugin_names_for,
         collect_plugin_state=plugin_workspace_state.collect,
         restore_plugin_state=plugin_workspace_state.restore,
