@@ -803,7 +803,9 @@ every intermediate position [REQ-PLUGIN-601]. A measurement's starting
 offset — including one restored from a workspace, and the offset a
 measurement keeps through Replace… — is carried by the view in its
 `measurement_added` event [REQ-PLUGIN-602]. (Dragging an axis row is the
-only action that changes an offset after a measurement has been added;
+only user action that changes an offset after a measurement has been added
+— restoring a workspace also re-applies a virtual measurement's saved
+offset, REQ-PLUGIN-640;
 synchronizing or un-synchronizing measurements changes only how their
 axis rows are drawn, never an offset.) A plugin receives all three events
 through the same per-event handler-override mechanism as the
@@ -815,4 +817,118 @@ Making a virtual signal follow a real measurement's time offset live
 (a time-base anchor) is #192; a plugin that instead recomputes on
 `measurement_offset_changed` is the fallback for signals mixing inputs
 from several measurements. Plotting a channel into a tab from a plugin is
-#193. Persisting plugin state and virtual signals in a workspace is #190.
+#193. Persisting plugin state and virtual signals in a workspace is
+#190 — see "Workspace State (#190)" below.
+
+## Workspace State (#190)
+
+Before this, a workspace (`.mvc`) saved nothing a plugin had contributed:
+virtual measurements and every plotted placement of their signals were
+dropped on save (#147), and a plugin had no way to store its own state.
+This section lets a plugin keep its work in a workspace and get it back on
+restore. Prerequisite for the Signal Calculator plugin (#172), which saves
+its calculations and recomputes its signals on load rather than storing
+samples. Saving a plugin-registered tab type's own content (deferred by
+#148) is a separate issue.
+
+### Saving and restoring plugin state
+
+A plugin contributes workspace state by overriding
+`Plugin.save_workspace_state()`, which returns a JSON-serializable `dict`
+or `None`; the default implementation returns `None`, and a plugin that
+returns `None` contributes nothing to the saved workspace
+[REQ-PLUGIN-610]. When a workspace is saved, every active plugin's
+`save_workspace_state()` is called and each non-`None` result is stored in
+the `.mvc` file under that plugin's `Plugin.name`, together with the
+plugin's folder name [REQ-PLUGIN-611]. When a workspace is restored —
+by Load Workspace or by Apply Config (REQ-FILE-110) — every active
+plugin's `restore_workspace_state(state)` is called exactly once, with the
+`dict` saved under its `Plugin.name`, or with `None` when the workspace
+holds nothing for it [REQ-PLUGIN-612]. (`None` tells the plugin to reset
+whatever state it keeps for the current workspace; the default
+implementation does nothing.) `restore_workspace_state()` runs after the
+workspace's real measurements are loaded and before any tab is rebuilt or
+any signal is placed, so a plugin can read real channels (REQ-PLUGIN-570)
+and register its virtual measurements in time for their signals to be put
+back [REQ-PLUGIN-613].
+
+### Plugins that are missing or fail
+
+Saved state for a plugin that is not active when the workspace is
+restored — disabled, not installed, or failed to activate — is kept
+unchanged and written back under the same `Plugin.name` on every later
+save of that workspace, until another workspace is loaded [REQ-PLUGIN-620].
+When such state is kept but not restored, the user is told which plugin's
+data was kept, naming its folder [REQ-PLUGIN-621]. When a plugin's
+`save_workspace_state()` raises an exception or returns a value that is
+not JSON-serializable, the workspace is still saved without that plugin's
+state, the error is logged, and the user is warned that this plugin's data
+could not be saved [REQ-PLUGIN-622]. When a plugin's
+`restore_workspace_state()` raises an exception, the error is logged, the
+user is told the plugin failed to restore its data, and the state that was
+loaded for it is written back unchanged on every later save of that
+workspace in place of calling the plugin's `save_workspace_state()`, until
+another workspace is loaded [REQ-PLUGIN-623]. A plugin hook that raises
+never aborts a save, a restore, or closing the application
+[REQ-PLUGIN-624].
+
+### Virtual signals in a saved workspace
+
+A plotted signal from a virtual measurement is saved with its tab, stripe,
+per-signal display settings, Y range, axis grouping and selection, exactly
+like a signal from a real measurement, identified by its owning plugin's
+`Plugin.name`, its virtual measurement's registered label, and its signal
+name [REQ-PLUGIN-630]. (The registered label is the label the plugin passed
+to `register_virtual_measurement()`. The label shown in the application can
+differ: a clash with another measurement's label is resolved by appending
+a suffix such as " (2)", and the user can rename a measurement.) On restore, each saved virtual signal is matched against
+the virtual measurements registered after `restore_workspace_state()` has
+run, by the same three values, and placed back with its saved settings
+[REQ-PLUGIN-631]. When an owning plugin has registered two virtual
+measurements with the same registered label, the first one in the
+measurement pool is used and the ambiguity is logged [REQ-PLUGIN-632]. A saved virtual signal that cannot
+be matched — its plugin is not active, or the plugin did not recreate it —
+is listed in the same "signals not found" report as a missing real signal
+(REQ-FILE-066) and is not placed [REQ-PLUGIN-633]. An X-Axis Signal tab
+(#86) whose axis signal is a virtual signal is saved and restored the same
+way; when that axis signal cannot be matched, the tab is handled exactly
+as an X-Axis Signal tab whose real axis signal is missing [REQ-PLUGIN-634].
+
+A virtual measurement's time offset and the label shown for it in the
+application are saved, identified by its owning plugin's `Plugin.name` and
+its registered label, and re-applied to the matching virtual measurement
+after `restore_workspace_state()` has run; the shown label is re-applied
+only when no other loaded measurement already uses it [REQ-PLUGIN-640]. A
+saved entry with no matching virtual measurement is ignored
+[REQ-PLUGIN-641]. A restored virtual measurement ends up in the
+same state with respect to measurement synchronization (REQ-PLOT-310) as a
+real measurement restored with the same offset [REQ-PLUGIN-642]. (A virtual
+measurement anchored to a real measurement's time base, #192, will derive
+its offset instead of restoring its own.)
+
+### Restore preconditions
+
+Apply Config closes every virtual measurement before plugins restore their
+state, firing `measurement_closed` for each, the same as Load Workspace
+does (REQ-PLUGIN-594) [REQ-PLUGIN-643]. Apply Config's measurement-mapping
+dialog offers only file-backed measurements as targets [REQ-PLUGIN-644]. A
+workspace that holds plugin state or virtual measurements but no
+file-backed measurement loads without asking the user to locate a
+measurement file [REQ-PLUGIN-645].
+
+### Disabling or reloading a plugin mid-session
+
+Immediately before an active plugin is disabled (REQ-PLUGIN-481) or
+reloaded (REQ-PLUGIN-370), its `save_workspace_state()` result is recorded,
+and that recorded state is written into every later save of the current
+workspace in place of asking the plugin, until another workspace is loaded
+[REQ-PLUGIN-646]. (Without this, disabling a plugin would silently drop its
+work from the next save, which REQ-PLUGIN-620 rules out for a plugin that
+was already missing at load time.)
+
+### Prompting to save on close
+
+When the "prompt to save on close" preference is enabled, closing the
+application also asks to save when no signal is active but at least one
+active plugin's `save_workspace_state()` returns state; a hook that
+raises counts as returning no state for this decision [REQ-PLUGIN-650].

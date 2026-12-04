@@ -1115,3 +1115,57 @@ The `docs/release.md` checklist covers it. The stubs need:
 - the extended `PluginMeasurementClosedEvent`
 
 `plugin-context.md` also gains the GUI-thread-only, no-replay and Replace…-ordering notes.
+
+### Plugin Workspace State (#190) — designed, not yet implemented
+
+Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PLUGIN-610–650; `virtual-measurements.md` REQ-VMEAS-410/420/430 (revised); `file-handling.md` REQ-FILE-061/070. Grill-me decisions are on #190 as a comment. One Plan-agent review (2026-12-04) found 2 blocking issues, both about measurement identity and pool state, plus several should-fix ones; all are folded in below. Plugin tab-type content is out of scope (#198).
+
+**Identity of a virtual measurement.** A saved virtual measurement is identified by `(owner_plugin, registered_label)`. `registered_label` is a new `LoadedMeasurement` field set by `add_virtual_measurement()` to the label the plugin passed, before clash disambiguation. The shown `label` is not usable as identity: `add_virtual_measurement()` renames a clash to "X (2)" without telling the plugin (`register_virtual_measurement()` returns nothing), and the user can rename a virtual measurement in the Measurement Info Box (`rename_measurement()`). Matching takes the first measurement in pool order; a duplicate registered label within one plugin is logged (REQ-PLUGIN-632). The shown label is saved too and re-applied after restore if no other measurement uses it.
+
+**Model and file format.**
+- New frozen `VirtualRef(plugin, measurement)`, where `measurement` is the registered label. `SignalRef` and `SignalConfig` gain `virtual: VirtualRef | None = None`; a virtual reference is written with `measurement_index: -1`.
+- New `PluginStateConfig(plugin, folder, state)` and `VirtualMeasurementConfig(plugin, registered_label, label, offset_s)`. `ViewerConfig` gains `plugin_state` and `virtual_measurements` tuples, both defaulting to `()`.
+- `CONFIG_FORMAT_VERSION` becomes "2.1". `ConfigManager` writes the `virtual` key in `_ref_to_dict` and the signal dict only when set, and parses `plugin_state`/`virtual_measurements` defensively: a malformed entry is skipped, never a `ConfigLoadError`.
+- Old readers are safe: every consumer of a saved index bounds-checks `0 <= index` (`workspace_session_controller.py` axis-signal and signal resolution, `AppController.restore_config()`'s `resolve()`), so `-1` resolves to "not found" and never to the last measurement by negative indexing.
+
+**Save path.** The five capture sites in `_capture_tab()` (signals, Y ranges, merged/synced groups, selection, axis signal) switch from "skip a virtual measurement" to one helper that builds the virtual reference. The real-measurement list and `primary_measurement_index` stay filtered to real measurements (REQ-VMEAS-410). `capture_config()` collects `virtual_measurements` from the pool. Plugin state is not collected by `AppController`, which never learns about plugins; `WorkspaceSessionController.save_config_to()` attaches it with `dataclasses.replace`, following the window-geometry precedent.
+
+**`PluginWorkspaceState`** (new, Qt-free, `plugin_api/workspace_state.py`). Built in `app.py` after `load_all()`. It holds one map `name -> PluginStateConfig` covering three cases: state of a plugin missing at load (REQ-PLUGIN-620), the loaded blob of a plugin whose restore raised (REQ-PLUGIN-623), and state recorded just before a mid-session disable or reload (REQ-PLUGIN-646). The map is cleared only by `restore()`. Operations:
+- `collect()`: writes every map entry, and calls `save_workspace_state()` only for active plugins not in the map. A raise, a non-dict, or a value failing `_is_json_safe()` (moved out of `settings.py` into a shared utility) drops that plugin with a warning.
+- `restore(states)`: calls `restore_workspace_state()` on every active plugin with its state or `None`; puts entries of inactive plugins and of plugins whose restore raised into the map; returns report lines.
+- `record_before_deactivate(name)`: called by `app.py`'s wrappers around the enable/disable and reload hooks.
+- `has_state()`: true when an active plugin not in the map returns non-`None`, a raise counting as `False`. Kept-only state does not prompt (REQ-PLUGIN-650): it is already in the file.
+- State passed to and returned from plugins is deep-copied, so a plugin that mutates its dict and then raises cannot corrupt the blob REQ-PLUGIN-623 writes back.
+- Injection: three callables join `MainWindow.set_plugin_loader_hooks()` as keyword-only parameters. `MainWindow` forwards them to a new `WorkspaceSessionController.set_plugin_state_hooks()`; that object is built in `MainWindow.__init__`, before `app.py` has the loader. `PluginLoader` gains `active_plugins()` returning `(instance, folder)` pairs.
+
+**Restore path.** In `_restore_saved_workspace()`, after the "no measurements could be loaded" early return and before `build_tab_skeletons()` (an X-axis tab's axis signal is resolved while skeletons are built):
+1. Apply Config only: close every virtual measurement via the existing announced teardown (REQ-PLUGIN-643). Load has already discarded the whole pool in `restore_measurements()` (REQ-PLUGIN-594). Apply's mapping dialog gets only real measurements (REQ-PLUGIN-644).
+2. Under `busy_cursor`, `PluginWorkspaceState.restore(config.plugin_state)`; plugins re-register their virtual measurements. At this point exactly one empty tab exists (`reset_to_single_tab()`), and tabs built later pick up the full pool through `create_tab()`.
+3. `AppController.apply_virtual_measurement_settings(config.virtual_measurements)`: for each first match, set `offset_s` and re-apply the shown label if free, call `_refresh_measurement_axes()` once, then `on_measurement_offset_settled()` per changed measurement. `measurement_added` recorded offset 0 in `_announced_offsets`, so a non-zero restored offset is announced exactly once (REQ-PLUGIN-600). `display_timestamps` reads the offset live, and Sync only changes drawing, so REQ-PLUGIN-642 holds with no special case.
+4. One resolver, `resolve_measurement(ref)`, replaces the three bounds-checked index lookups: a virtual reference finds the first `(owner_plugin, registered_label)` match in the pool, otherwise `measurements[index]`. Existing resolution already handles a virtual `snapshot.measurement` (`_classify_signal_name()` → `VirtualMeasurementLoader.find_signal_by_name()`; group-name narrowing falls back gracefully). Unmatched virtual signals join `not_found`; an unmatched virtual axis signal takes the existing "skip this X-axis tab" path.
+5. Plugin report lines (kept but not restored, failed to restore) are shown after the "Signals not found" dialog.
+
+**Load Workspace without file-backed measurements.** `load_config()` currently opens "Locate Measurement File" when `cfg.measurements` is empty. When it is empty but the workspace has plugin state or virtual measurements, it skips the prompt and calls `restore_measurements([], None, synchronized)` (REQ-PLUGIN-645).
+
+**Close prompt.** `_should_prompt_save_on_close()` ORs in `has_state()` (REQ-PLUGIN-650).
+
+**Notes for plugin authors** (SDK docs at release):
+- `measurement_added` for the real measurements fires *before* `restore_workspace_state()`, so a plugin that registers its virtual measurement from that handler creates a duplicate.
+- A plugin must not place signals during restore; they would land in the one surviving tab before the saved tabs are rebuilt.
+- `restore_workspace_state(None)` means "reset".
+
+**Known limitations, accepted:**
+- An inactive plugin's saved placements are dropped on the next save while its state is kept (REQ-PLUGIN-633).
+- Kept state survives File ▸ Open of a plain measurement file until another workspace is loaded (REQ-PLUGIN-620 wording).
+- If a Load aborts after the pool was wiped, plugins are not reset.
+- The close prompt and the following save each call `save_workspace_state()`.
+
+**Tests that change.** `test_app_controller.py`'s REQ-VMEAS-430 tests flip, since virtual signals are now saved. The REQ-VMEAS-410 tests stay: a virtual measurement is still never in the measurement list or Primary.
+
+**Milestones (riskiest first):**
+1. Identity and model: `registered_label`, `VirtualRef`, the new config types, format 2.1, defensive parsing; round-trip tests, plus loading a 2.0 file.
+2. Save path: reference helper at the five capture sites, `virtual_measurements` capture; flip the REQ-VMEAS-430 tests.
+3. Shared resolver plus Apply Config's virtual close and real-only mapping dialog; tests with stub virtual measurements registered before restore.
+4. `PluginWorkspaceState`: `collect`/`restore`/`has_state`/`record_before_deactivate`, the `Plugin` hooks, deep copies, validation; pure unit tests without Qt.
+5. Wiring: `app.py` hooks, restore step placement under the busy cursor, re-applying offsets and labels, report dialog, close prompt, zero-measurement Load. **Live-test checkpoint** with the dev demo plugin extended to save state: save/load, Sync, an X-axis tab on a virtual signal, a disabled plugin, Apply Config.
+6. Mid-session disable/reload recording, plugin-author docs, demo-plugin wrap-up. **Second live test:** Reload, disable and Rescan after a restore, then save and reload.

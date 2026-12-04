@@ -151,8 +151,9 @@ active signals and their per-signal display settings (color, line width
 and style, display mode, marker shape, step mode, enum display toggles);
 the zoom state (X range and per-axis Y ranges); axis grouping (shared and
 linked axis groups); cursor mode and positions; the selected signal; the
-display-name-shortening rule; and the window and splitter layout
-[REQ-FILE-061]. A session's per-tab stripe layout and full
+display-name-shortening rule; the window and splitter layout; and each
+active plugin's workspace state, with the plotted signals of its virtual
+measurements (`plugin-api.md`, "Workspace State (#190)") [REQ-FILE-061]. A session's per-tab stripe layout and full
 multi-measurement state are also captured — see "Session Scope: Stripes,
 Tabs, and Multi-Measurement" below.
 
@@ -177,8 +178,9 @@ crashing the application [REQ-FILE-068].
 ## Prompting to Save on Close
 
 If the "prompt to save on close" preference is enabled and at least one
-signal is active, closing the application asks the user to Save, Discard,
-or Cancel the close [REQ-FILE-070]. Canceling aborts the close entirely;
+signal is active, or at least one active plugin has workspace state to
+save (`plugin-api.md`, REQ-PLUGIN-650), closing the application asks the
+user to Save, Discard, or Cancel the close [REQ-FILE-070]. Canceling aborts the close entirely;
 saving writes to the session's current config path, or prompts for a new
 path if the session has not been saved before [REQ-FILE-071].
 

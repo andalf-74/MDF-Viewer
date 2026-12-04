@@ -102,15 +102,19 @@ file path [REQ-VMEAS-210].
 
 ## Workspace persistence
 
-A virtual measurement is not included when a workspace is saved to a `.mvc`
-file [REQ-VMEAS-410]. Restoring a workspace does not recreate virtual
-measurements that existed in the session at save time — a plugin that wants
-its contributed measurement back must recreate it itself, e.g. on its own
-next activation [REQ-VMEAS-420]. A signal plotted from a virtual
-measurement is likewise not included in a saved workspace's tab/stripe
-layout, consistent with the measurement itself being excluded — a saved
-session never references a virtual measurement or its signals by position
-[REQ-VMEAS-430].
+A virtual measurement's samples are not stored in a saved workspace, it is
+not listed among the workspace's file-backed measurements, and it is never
+saved as the Primary measurement [REQ-VMEAS-410]. Restoring a workspace
+does not recreate a virtual measurement by itself: its owning plugin
+recreates it from its own saved workspace state, during
+`restore_workspace_state()` (`plugin-api.md`, REQ-PLUGIN-612/613)
+[REQ-VMEAS-420]. A signal plotted from a virtual measurement is saved in
+its tab/stripe layout by its owning plugin, the measurement's registered
+label and the signal name, never by position, and is placed back once its plugin has recreated
+it (`plugin-api.md`, REQ-PLUGIN-630–634) [REQ-VMEAS-430]. A virtual
+measurement's time offset and shown label are saved and restored the same
+way (REQ-PLUGIN-640–642). (Before #190, virtual measurements and their plotted
+signals were left out of a saved workspace entirely.)
 
 ## Editing restrictions
 
