@@ -223,6 +223,17 @@ class WorkspaceSessionController:
             self._tab_widget.setCurrentIndex(0)
         controller.remove_all()
 
+    @staticmethod
+    def _resolve_saved_measurement(controller, ref, measurements: list) -> "object | None":
+        """The measurement a saved reference points at (#190): a virtual
+        reference asks the controller for the live virtual measurement
+        (AppController.resolve_saved_measurement); a real one is
+        *measurements*[index], bounds-checked, exactly as before #190."""
+        if ref.virtual is not None:
+            return controller.resolve_saved_measurement(ref, measurements)
+        index = ref.measurement_index
+        return measurements[index] if 0 <= index < len(measurements) else None
+
     def _resolve_axis_signal(self, axis_ref, measurements: list) -> "object | None":
         """Resolve a saved axis-signal SignalRef (#86) against the
         already-loaded *measurements* into a real ActiveSignal, or None if
@@ -239,9 +250,9 @@ class WorkspaceSessionController:
         controller = self._get_controller()
         if controller is None or axis_ref is None:
             return None
-        if not (0 <= axis_ref.measurement_index < len(measurements)):
-            return None
-        measurement = measurements[axis_ref.measurement_index]
+        # A virtual axis signal resolves against the live pool (#190,
+        # REQ-PLUGIN-634); unresolved takes the same skip-this-tab path.
+        measurement = self._resolve_saved_measurement(controller, axis_ref, measurements)
         if measurement is None:
             return None
         matches = measurement.loader.find_signal_by_name(axis_ref.name)
@@ -401,13 +412,14 @@ class WorkspaceSessionController:
         """
         snapshots_by_tab: dict[int, list] = {}
         not_found: list[str] = []
+        controller = self._get_controller()
         for tab_index, tab_config in enumerate(tab_configs):
             stripe_names = [s.name for s in tab_config.stripes]
             for sig in tab_config.signals:
-                measurement = (
-                    measurements[sig.measurement_index]
-                    if 0 <= sig.measurement_index < len(measurements) else None
-                )
+                # A virtual signal resolves against the live pool (#190);
+                # one whose plugin didn't recreate it is not found
+                # (REQ-PLUGIN-633), like a real one in a failed file.
+                measurement = self._resolve_saved_measurement(controller, sig, measurements)
                 if measurement is None:
                     not_found.append(sig.name)
                     continue
@@ -642,8 +654,12 @@ class WorkspaceSessionController:
             measurement_configs = list(cfg.measurements)
             if measurement_configs:
                 from mdf_viewer.view.measurement_mapping_dialog import MeasurementMappingDialog
+                # Only file-backed measurements are mapping targets
+                # (REQ-PLUGIN-644): virtual ones are closed below.
                 dlg = MeasurementMappingDialog(
-                    measurement_configs, controller.measurements, self._parent
+                    measurement_configs,
+                    [m for m in controller.measurements if m.owner_plugin is None],
+                    self._parent,
                 )
                 if not dlg.exec():
                     return None
@@ -657,6 +673,10 @@ class WorkspaceSessionController:
             self._apply_window_geometry(cfg.window_geometry)
             self._apply_splitter_sizes(cfg.splitter_sizes)
             self.reset_to_single_tab()
+            # Like Load Workspace, start without any virtual measurement, so
+            # plugins restoring their state never find a stale one of their
+            # own (#190, REQ-PLUGIN-643).
+            controller.close_all_virtual_measurements()
             return mapped
 
         def finalize(p: Path) -> None:

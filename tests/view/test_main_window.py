@@ -6010,3 +6010,147 @@ def test_preferences_accept_applies_unit_column_to_every_tab(wired: MainWindow, 
     with patch("mdf_viewer.view.preferences_dialog.PreferencesDialog", return_value=fake_dialog):
         wired._on_preferences()
     assert all(t.unit_column_visible for t in wired._all_active_signals_tables())
+
+
+# ---------------------------------------------------------------------------
+# Restoring virtual references (#190 M3)
+# ---------------------------------------------------------------------------
+
+def _virtual_signal_config(name: str):
+    import dataclasses
+    from mdf_viewer.model.viewer_config import VirtualRef
+    return dataclasses.replace(
+        _signal_config(name, measurement_index=-1),
+        virtual=VirtualRef(plugin="p", measurement="Virtual"),
+    )
+
+
+@pytest.mark.requirement("REQ-PLUGIN-631")
+def test_resolve_config_signals_for_tabs_resolves_virtual_signal_via_controller(
+    window: MainWindow, mock_controller: MagicMock
+) -> None:
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    virtual = MagicMock(label="Virtual")
+    mock_controller.resolve_saved_measurement.return_value = virtual
+    sig = _virtual_signal_config("Gear")
+    tab_config = MagicMock(signals=[sig], stripes=[])
+
+    with patch.object(window, "_classify_signal_name", wraps=window._classify_signal_name) as spy:
+        virtual.loader.find_signal_by_name.return_value = [_near_candidate("Gear")]
+        window._resolve_config_signals_for_tabs([tab_config], [MagicMock()])
+
+    mock_controller.resolve_saved_measurement.assert_called_once()
+    assert mock_controller.resolve_saved_measurement.call_args.args[0] is sig
+    assert spy.call_args.kwargs["measurement"] is virtual
+
+
+@pytest.mark.requirement("REQ-PLUGIN-633")
+def test_resolve_config_signals_for_tabs_unmatched_virtual_signal_is_not_found(
+    window: MainWindow, mock_controller: MagicMock
+) -> None:
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    mock_controller.resolve_saved_measurement.return_value = None
+    tab_config = MagicMock(signals=[_virtual_signal_config("Gear")], stripes=[])
+
+    resolved_by_tab, not_found = window._resolve_config_signals_for_tabs([tab_config], [MagicMock()])
+
+    assert resolved_by_tab == {}
+    assert not_found == ["Gear"]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-631")
+def test_resolve_config_signals_for_tabs_real_signal_never_asks_controller(
+    window: MainWindow, mock_controller: MagicMock
+) -> None:
+    window._controller = mock_controller
+    mock_controller.active_signals = []
+    tab_config = MagicMock(signals=[_signal_config("Speed", measurement_index=0)], stripes=[])
+    window._resolve_config_signals_for_tabs([tab_config], [None])
+    mock_controller.resolve_saved_measurement.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-PLUGIN-634")
+def test_resolve_axis_signal_virtual_resolves_and_loads(
+    wired: MainWindow, mock_controller: MagicMock
+) -> None:
+    from mdf_viewer.model.viewer_config import SignalRef, VirtualRef
+
+    virtual = MagicMock()
+    virtual.loader.find_signal_by_name.return_value = [MagicMock()]
+    mock_controller.resolve_saved_measurement.return_value = virtual
+    mock_controller.load_axis_signal.return_value = "axis-active"
+    ref = SignalRef(name="distance", measurement_index=-1, virtual=VirtualRef("p", "Virtual"))
+
+    assert wired._session._resolve_axis_signal(ref, []) == "axis-active"
+    assert mock_controller.load_axis_signal.call_args.args[0] is virtual
+
+
+@pytest.mark.requirement("REQ-PLUGIN-634")
+def test_resolve_axis_signal_unmatched_virtual_returns_none(
+    wired: MainWindow, mock_controller: MagicMock
+) -> None:
+    from mdf_viewer.model.viewer_config import SignalRef, VirtualRef
+
+    mock_controller.resolve_saved_measurement.return_value = None
+    ref = SignalRef(name="distance", measurement_index=-1, virtual=VirtualRef("p", "Virtual"))
+    assert wired._session._resolve_axis_signal(ref, []) is None
+
+
+def _run_apply_config(wired, mock_controller, tmp_path, *, accept: bool):
+    p = tmp_path / "session.mvc"
+    wired._settings = MagicMock()
+    mock_controller.active_signals = []
+    config = _minimal_config(measurements=(_measurement_config("M1"),))
+    with patch(
+        "mdf_viewer.view.main_window.QFileDialog.getOpenFileName", return_value=(str(p), ""),
+    ), patch(
+        "mdf_viewer.config_manager.ConfigManager.load", return_value=config,
+    ), patch(
+        "mdf_viewer.view.measurement_mapping_dialog.MeasurementMappingDialog.__init__",
+        return_value=None,
+    ) as dlg_init, patch(
+        "mdf_viewer.view.measurement_mapping_dialog.MeasurementMappingDialog.exec",
+        return_value=1 if accept else 0,
+    ), patch(
+        "mdf_viewer.view.measurement_mapping_dialog.MeasurementMappingDialog.mapping",
+        return_value=[None],
+    ), patch.object(
+        wired._session, "reset_to_single_tab"
+    ), patch.object(
+        wired._session, "build_tab_skeletons", return_value=[],
+    ), patch.object(
+        wired, "_on_save_config_as"
+    ):
+        wired._on_apply_config()
+    return dlg_init
+
+
+@pytest.mark.requirement("REQ-PLUGIN-644")
+def test_apply_config_mapping_dialog_offers_only_real_measurements(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    real = MagicMock(owner_plugin=None)
+    virtual = MagicMock(owner_plugin="p")
+    mock_controller.measurements = [real, virtual]
+    dlg_init = _run_apply_config(wired, mock_controller, tmp_path, accept=True)
+    assert dlg_init.call_args.args[1] == [real]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-643")
+def test_apply_config_closes_virtual_measurements_when_proceeding(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    mock_controller.measurements = [MagicMock(owner_plugin=None)]
+    _run_apply_config(wired, mock_controller, tmp_path, accept=True)
+    mock_controller.close_all_virtual_measurements.assert_called_once()
+
+
+@pytest.mark.requirement("REQ-PLUGIN-643")
+def test_apply_config_cancel_keeps_virtual_measurements(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    mock_controller.measurements = [MagicMock(owner_plugin=None)]
+    _run_apply_config(wired, mock_controller, tmp_path, accept=False)
+    mock_controller.close_all_virtual_measurements.assert_not_called()

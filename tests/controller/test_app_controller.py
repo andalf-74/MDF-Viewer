@@ -6600,3 +6600,88 @@ def test_restored_offset_is_not_re_announced(deps: dict) -> None:
     ctrl2.on_measurement_offset_settled(ctrl2.measurements[0])
 
     assert seen == []  # the starting offset already arrived with measurement_added
+
+
+# ---------------------------------------------------------------------------
+# Resolving saved virtual references (#190 M3)
+# ---------------------------------------------------------------------------
+
+def _vref(name: str, plugin: str = "p", label: str = "Virtual"):
+    from mdf_viewer.model.viewer_config import SignalRef, VirtualRef
+    return SignalRef(name=name, measurement_index=-1, virtual=VirtualRef(plugin, label))
+
+
+@pytest.mark.requirement("REQ-PLUGIN-631")
+def test_find_virtual_measurement_matches_plugin_and_registered_label(ctrl: AppController) -> None:
+    ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="other")
+    mine = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    assert mine.label == "Virtual (2)"
+    ctrl.rename_measurement(mine, "Renamed")
+    assert ctrl.find_virtual_measurement("p", "Virtual") is mine
+    assert ctrl.find_virtual_measurement("p", "Renamed") is None
+    assert ctrl.find_virtual_measurement("nobody", "Virtual") is None
+
+
+@pytest.mark.requirement("REQ-PLUGIN-632")
+def test_find_virtual_measurement_duplicate_uses_first_and_logs(
+    ctrl: AppController, caplog
+) -> None:
+    first = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    with caplog.at_level("WARNING", logger="mdf_viewer.controller"):
+        assert ctrl.find_virtual_measurement("p", "Virtual") is first
+    assert "using the first" in caplog.text
+
+
+@pytest.mark.requirement("REQ-PLUGIN-633")
+def test_resolve_saved_measurement_real_virtual_and_missing(ctrl: AppController) -> None:
+    from mdf_viewer.model.viewer_config import SignalRef
+
+    real = MagicMock()
+    virtual = ctrl.add_virtual_measurement(_make_virtual_loader(), label="Virtual", owner_plugin="p")
+    assert ctrl.resolve_saved_measurement(SignalRef("a", 0), [real]) is real
+    assert ctrl.resolve_saved_measurement(SignalRef("a", 1), [real]) is None
+    assert ctrl.resolve_saved_measurement(SignalRef("a", -1), [real]) is None
+    assert ctrl.resolve_saved_measurement(_vref("a"), [real]) is virtual
+    assert ctrl.resolve_saved_measurement(_vref("a", plugin="gone"), [real]) is None
+
+
+@pytest.mark.requirement("REQ-PLUGIN-643")
+def test_close_all_virtual_measurements_closes_only_virtual_and_announces(deps: dict) -> None:
+    ctrl2 = _make_ctrl_with_loaders(deps, [_make_pool_loader()])
+    ctrl2.replace_measurements(["a.mf4"])
+    (real,) = ctrl2.measurements
+    ctrl2.add_virtual_measurement(_make_virtual_loader(), label="A", owner_plugin="p")
+    ctrl2.add_virtual_measurement(_make_virtual_loader(), label="B", owner_plugin="q")
+    closed = []
+    ctrl2.events.measurement_closed.connect(lambda e: closed.append(e.label))
+
+    ctrl2.close_all_virtual_measurements()
+
+    assert ctrl2.measurements == [real]
+    assert closed == ["A", "B"]
+
+
+@pytest.mark.requirement("REQ-PLUGIN-631")
+def test_restore_config_resolves_virtual_groups_y_range_and_selection(
+    ctrl: AppController, deps: dict
+) -> None:
+    virtual_loader = _make_virtual_loader()
+    _attach_virtual_signal(virtual_loader, name="derived")
+    virtual = ctrl.add_virtual_measurement(virtual_loader, label="Virtual", owner_plugin="p")
+    snap = _make_snapshot("derived", measurement=virtual)
+    config = _make_viewer_config(
+        merged_groups=((_vref("derived"),),),
+        y_ranges=((_vref("derived"), (1.0, 2.0)),),
+        selected_signal=_vref("derived"),
+    )
+
+    ctrl.restore_config(config, {0: [(snap, 0, 0, virtual)]}, measurements=[])
+
+    (active,) = ctrl.active_signals
+    assert active.measurement is virtual
+    assert ctrl.selected_signal is active
+    merged_arg = deps["plot"].restore_axis_grouping.call_args.args[0]
+    assert merged_arg == [[("derived", virtual)]]
+    zoom = deps["plot"].set_zoom_state.call_args.args[0]
+    assert zoom.y_ranges == {active: (1.0, 2.0)}

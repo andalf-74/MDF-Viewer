@@ -1010,6 +1010,46 @@ class AppController:
         for measurement in [m for m in self._measurements if m.owner_plugin == owner_plugin]:
             self.close_measurement(measurement)
 
+    def close_all_virtual_measurements(self) -> None:
+        """Close every virtual measurement, announced via measurement_closed
+        (#190, REQ-PLUGIN-643) — Apply Config's counterpart to Load
+        Workspace discarding the whole pool, run before plugins restore
+        their state so they never find a stale measurement of their own."""
+        for measurement in [m for m in self._measurements if m.owner_plugin is not None]:
+            self.close_measurement(measurement)
+
+    def find_virtual_measurement(
+        self, owner_plugin: str, registered_label: str
+    ) -> LoadedMeasurement | None:
+        """The first virtual measurement in pool order owned by
+        *owner_plugin* and registered under *registered_label* (#190,
+        REQ-PLUGIN-631/632). Logs when more than one matches."""
+        matches = [
+            m for m in self._measurements
+            if m.owner_plugin == owner_plugin and m.registered_label == registered_label
+        ]
+        if len(matches) > 1:
+            logger.warning(
+                "Plugin '%s' has %d virtual measurements registered as '%s'; using the first",
+                owner_plugin, len(matches), registered_label,
+            )
+        return matches[0] if matches else None
+
+    def resolve_saved_measurement(
+        self, ref, measurements: "list[LoadedMeasurement | None]"
+    ) -> LoadedMeasurement | None:
+        """The measurement a saved SignalRef/SignalConfig points at (#190):
+        for a virtual reference, the live virtual measurement matching its
+        (plugin, registered label); otherwise *measurements*[index], the
+        restore's index-aligned real list, bounds-checked. None when it
+        can't be found (REQ-PLUGIN-633). The one place every restore-side
+        consumer of a saved measurement reference goes through."""
+        virtual = ref.virtual
+        if virtual is not None:
+            return self.find_virtual_measurement(virtual.plugin, virtual.measurement)
+        index = ref.measurement_index
+        return measurements[index] if 0 <= index < len(measurements) else None
+
     def find_measurement_by_loader(self, loader: object) -> LoadedMeasurement | None:
         """Find the LoadedMeasurement wrapping *loader*, by identity (#162).
 
@@ -2666,8 +2706,8 @@ class AppController:
             # LoadedMeasurement is a plain, unhashable @dataclass (mutable,
             # field-equality __eq__), so callers needing a dict key use
             # resolve_key() below instead of hashing this tuple directly.
-            target = measurements[ref.measurement_index] if 0 <= ref.measurement_index < len(measurements) else None
-            return (ref.name, target)
+            # A virtual reference resolves against the live pool (#190).
+            return (ref.name, self.resolve_saved_measurement(ref, measurements))
 
         def resolve_key(ref) -> tuple:
             name, target = resolve(ref)
