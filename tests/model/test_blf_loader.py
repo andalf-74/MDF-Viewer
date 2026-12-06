@@ -234,10 +234,7 @@ def test_channel_setting_is_shown_per_database(tmp_path: Path):
 # -- real example (opt-in) --------------------------------------------------------
 
 _EXAMPLE_BLF = glob.glob(str(Path(__file__).parents[2] / "data" / "blf_example" / "*.blf"))
-_EXAMPLE_DBC = sorted(
-    p for p in glob.glob(str(Path(__file__).parents[2] / "data" / "blf_example" / "*.dbc"))
-    if Path(p).name != "unrelated.dbc"  # a DBC matching nothing, kept there for live tests
-)
+_EXAMPLE_DBC = glob.glob(str(Path(__file__).parents[2] / "data" / "blf_example" / "*.dbc"))
 
 
 @pytest.mark.skipif(not (_EXAMPLE_BLF and _EXAMPLE_DBC), reason="example recording not present")
