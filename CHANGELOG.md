@@ -24,6 +24,12 @@ All notable changes to MDF-Viewer are documented in this file.
   Open, recent files, drag-and-drop, the command line, Replace… and saved
   workspaces, which reopen with their DBC files and no dialog. Reading
   shows progress and can be cancelled.
+- BLF recordings: J1939 messages longer than 8 bytes (transport protocol,
+  BAM and RTS/CTS — e.g. DM1 with several trouble codes) are reassembled
+  and decoded together with the message's single frames. Measurement Info
+  shows how many transfers were reassembled and how many were incomplete,
+  and a J1939 signal past the end of a shorter message shows as "n/a"
+  (#203).
 - Installer: an optional "Associate .blf bus recordings" file
   association, unchecked by default (#205).
 - Measurement Info: the "MDF version" row is now "Format", and shows

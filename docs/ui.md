@@ -146,7 +146,7 @@ The dialog is pre-filled from, in order: the databases the recording is decoded 
 
 A saved workspace reopens its recordings with their saved DBC files and no dialog; the dialog appears only when a saved DBC is missing, can't be read, or decodes nothing, and cancelling it leaves the open tabs untouched.
 
-A recording's signals appear in the Signal Browser in message groups named "`CAN<n> · <message>`", or "`CAN<n> · <message> · SA 0x<xx>`" for a J1939 message per source address. A damaged file opens with what could be read and a status-bar notice.
+A recording's signals appear in the Signal Browser in message groups named "`CAN<n> · <message>`", or "`CAN<n> · <message> · SA 0x<xx>`" for a J1939 message per source address. J1939 messages longer than 8 bytes, sent as transport-protocol transfers (BAM or RTS/CTS), are reassembled and appear in the same groups as that message's single frames (#203); the preview counts a transfer's TP.CM/TP.DT frames as decoded when its message is in a DBC, and the Measurement Info Box shows a "J1939 transfers" row ("N reassembled, M incomplete") when the recording has any. A J1939 signal lying past the end of a shorter message is an "n/a" sample. A damaged file opens with what could be read and a status-bar notice.
 
 ---
 

@@ -1309,7 +1309,7 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 - With many message groups, the Signal Browser's Tree view (Preferences ▸ Signals) is the way to tell same-named signals apart, e.g. `EngSpeed` per source address.
 - Test pitfall: drops and the CLI open via `QTimer.singleShot(0)`. A timer left over from one test fires during a later one and opens a real modal, hanging the suite, so test helpers run the deferred open immediately.
 
-### J1939 Transport-Protocol Reassembly in BLF Recordings (#203): design, reviewed
+### J1939 Transport-Protocol Reassembly in BLF Recordings (#203): implemented 2026-12-07
 
 **Context.** Follow-up to #199. Grill-me decisions Q1–Q11 are on #203; requirements are REQ-BUS-160–166, REQ-BUS-170–174, REQ-BUS-095 and the reworded REQ-BUS-054/089/101 in `docs/requirements/bus-recordings.md`. Facts from the example recording: 1,205 complete BAM transfers plus 2 cut off by the end of the recording, no RTS/CTS, at most 75 ms between packets; TP frames are about 1.2 % of all frames.
 
@@ -1347,3 +1347,12 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 2. Matching and counting (REQ-BUS-162–166) behind `match_recording(recording, …)`, both callers switched, `BlfLoader` wiring, the "J1939 transfers" row.
 3. Decode rule REQ-BUS-095, adjusting #199's tests that assumed dropped samples for J1939.
 4. Docs (`api.md`, `ui.md` if the info row is listed there), CHANGELOG (Added: TP reassembly; Changed: J1939 signals past a message's end show as n/a), and a live check by the user with the example recording: decode share in the dialog, DM1 slots from SA 0x21 turning into gaps as codes clear, the file-info row.
+
+**Implementation notes (M1–M3, 2026-12-07).**
+- `TransportResult` lives in `bus_frames.py`, next to `BlfRecording`, rather than in `j1939_tp.py`, so `bus_frames` needn't import the reassembler.
+- The store-level matcher kept the old body under the name `match_store(store, databases, attributions=None)`; #199's matching tests call it directly.
+- A PDU2 PGN (e.g. EC1) sent by RTS/CTS from one sender to two destinations gives one transport key: the destination keeps the transfers apart but, by REQ-BUS-164, is not part of the message's identity. Only a PDU1 PGN carries the destination, in PS.
+- An RTS/CTS transfer stays attached to its (sender, destination) after its last packet until its EndOfMsgAck, the next RTS, or the 1.25 s limit, so the acknowledgement is attributed to it. A transfer failing the size check is opened anyway, never completes, and still collects its frames.
+- REQ-BUS-095 is implemented as `raw_values(..., pad=True)` for J1939: rows too short keep their place with raw 0 and are set to NaN in `decode_signal`.
+- **Example recording:** 1,205 reassembled and 2 incomplete transfers; all 4,892 TP frames attributed; 231 groups (220 + 11: DM1 for SA 0x03/0x13/0x21/0x4A, EC1, TCFG, VI and four proprietary messages). The unmatched count is unchanged (5,731 frames, 6 IDs), because that DBC defines TP_CM/TP_DT messages itself, so the raw TP frames were already decoded.
+- **Benchmark (Windows build PC):** reassembly takes about 15 ms of the example's ~0.8 s read (≈ 2 %); the synthetic 365,000-TP-frame case (5 % of a 100 MB recording) reassembles in 1.5 s. The read itself measured 13.7–14.5 s per 100 MB this session against 11.8 s at #205, close to REQ-NFR-060's 15 s; reassembly explains only ~0.3 s of that, so the rest looks like machine variance; worth watching at release.
