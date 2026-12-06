@@ -1175,7 +1175,7 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 5. Wiring: `app.py` hooks, restore step placement under the busy cursor, re-applying offsets and labels, report dialog, close prompt, zero-measurement Load. **Live-test checkpoint** with the dev demo plugin extended to save state: save/load, Sync, an X-axis tab on a virtual signal, a disabled plugin, Apply Config.
 6. Mid-session disable/reload recording, plugin-author docs, demo-plugin wrap-up. **Second live test:** Reload, disable and Rescan after a restore, then save and reload.
 
-### BLF Bus Recordings Decoded with DBC Files (#199): design, reviewed, not yet implemented
+### BLF Bus Recordings Decoded with DBC Files (#199): implemented 2026-12-06 (packaging split out into #205)
 
 **Context.** The #195 spike settled the approach: a built-in loader satisfying `MeasurementLoader`, with lazy decoding, our own BLF reader (no python-can), and canmatrix for DBC. Requirements are in `docs/requirements/bus-recordings.md` (REQ-BUS-*), plus REQ-FILE-014–016/055/062/109, REQ-PLOT-350–354, REQ-SEARCH-033, REQ-XAXIS-025, REQ-PLUGIN-587, REQ-NFR-060/061 and REQ-MDF-053. One Plan-agent review against the code (2026-12-06) found 5 blocking and 17 should-fix issues; all are folded in below. Grill-me Q21 split J1939 transport-protocol reassembly out into #203.
 
@@ -1289,3 +1289,22 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 7. Replace + session restore; live test.
 8. Packaging, with a frozen-build smoke test.
 9. Docs: `ui.md`, `api.md`, CHANGELOG, `release.md` performance step.
+
+**Implementation (2026-12-06).** M1–M7 and M9 were committed separately (`b9e09b2`, `00b4bd4`, `e3b86b6`, `9fca364`, `261c1cb`, `4ccb1bf`, `fa526ce`). M8 (packaging: canmatrix in the PyInstaller spec, the `fileassoc_blf` installer task, the frozen-build smoke and performance steps in `docs/release.md`) needs the Windows build machine and is tracked as #205; the Packaging paragraph above is that issue's design.
+- **Performance (M1 gate):** the example recording (413,708 frames, the same count as python-can) reads in 0.24 s, about 4.2 s per 100 MB against REQ-NFR-060's 15 s, at about 17 bytes per frame against REQ-NFR-061's 32. The opt-in gate is `tests/model/test_blf_benchmark.py` (`MDFV_BLF_BENCH=1`).
+- **Decoding check (M3):** the example decodes into 220 message groups; `EngSpeed` on `CAN2 · EEC1 · SA 0x00` has 22,047 samples, 851–3,035.5 rpm, matching canmatrix's per-frame decode.
+- **pyqtgraph NaN (M4):** the prototype picked the first fallback: a curve containing NaN is drawn without auto-downsampling (clipToView kept); curves without NaN keep peak downsampling. A test pins pyqtgraph's blanking behaviour so a future fix there shows up.
+
+**Deviations from the reviewed design.**
+- Motorola start bits are not normalised with `get_startbit(bit_numbering=1, start_little=True)`; `bus_decode` works on canmatrix's own internal start-bit numbering, which is what its per-frame decode (the cross-check reference) uses.
+- A signal spanning 9 bytes is extracted with Python ints over the byte window, not a two-word uint64 combine; it is rare enough that the vectorised path covers the common case and the simpler code wins.
+- `BlfLoader.build(recording, databases)` takes no separate path: the recording carries it.
+- `AppController`'s `loader_factory` keeps its `MdfLoader` type: it only ever opens by path, and every bus recording arrives as an `OpenRequest` with a prepared loader.
+- The raster helper landed in the existing `model/signal_rate.py` as `compute_raster()`.
+
+**Live-test findings (M4, M6, M7).**
+- The progress dialog is application-modal, so the main window can't be closed during a read at all; the `closeEvent` cancel stays as a backstop.
+- The database dialog always appears on an interactive open, pre-filled (REQ-BUS-030). It is skipped only by "use for all remaining" and by a workspace restore whose saved list still decodes.
+- A DBC set to one channel can legitimately still decode a few frames there (the example's DBC has one message on CAN1); the "decodes nothing" retry needs a DBC unrelated to the recording.
+- With many message groups, the Signal Browser's Tree view (Preferences ▸ Signals) is the way to tell same-named signals apart, e.g. `EngSpeed` per source address.
+- Test pitfall: drops and the CLI open via `QTimer.singleShot(0)`. A timer left over from one test fires during a later one and opens a real modal, hanging the suite, so test helpers run the deferred open immediately.

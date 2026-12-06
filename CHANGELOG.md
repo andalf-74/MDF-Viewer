@@ -14,8 +14,25 @@ All notable changes to MDF-Viewer are documented in this file.
   settings, offset and label. A plugin that isn't available when the
   workspace is loaded keeps its data for later saves, and you're told
   which one (#190).
+- Open Vector BLF bus recordings (`.blf`, CAN and CAN FD) decoded with DBC
+  files, as ordinary measurements next to MDF files (#199). A database
+  dialog picks the DBC files, each for all channels or one bus channel,
+  with a live preview of how much of the recording they decode; it
+  remembers your choice per recording. J1939 messages are decoded per
+  source address, multiplexed signals and value tables are supported, and
+  J1939 "not available" values show as gaps ("n/a"). Works from File ▸
+  Open, recent files, drag-and-drop, the command line, Replace… and saved
+  workspaces, which reopen with their DBC files and no dialog. Reading
+  shows progress and can be cancelled.
+- Measurement Info: the "MDF version" row is now "Format", and shows
+  "BLF (…)" for a bus recording.
 
 ### Fixed
+- Invalid (NaN) samples in MDF float channels: curves with scattered
+  invalid samples no longer vanish when zoomed out, cursor values show
+  "n/a" instead of failing for enum signals, X-Axis Signal tabs no longer
+  fail on an invalid axis sample, Y ranges and Zoom to Fit ignore invalid
+  samples, and Signal Value Search no longer matches them with "≠" (#199).
 - Merge Y-Axis / Sync Y-Axis no longer refuse signals whose units differ
   (e.g. `RPM` vs `rpm`); the unit check was dropped and grouping is left
   to the user (#197).

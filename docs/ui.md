@@ -27,11 +27,11 @@
 ## Menu Bar
 
 - **File**
-  - Open… (Ctrl+O; opens file dialog; accepts measurement file(s) and `.mvc` configs; loading with a measurement already open prompts Replace vs. Add)
+  - Open… (Ctrl+O; opens file dialog; accepts measurement file(s) — MDF (`.mf4`/`.mdf`/`.dat`) and BLF bus recordings (`.blf`, #199) — and `.mvc` configs; loading with a measurement already open prompts Replace vs. Add). `.dbc` files are listed too: chosen together with a `.blf` they pre-fill its database dialog; chosen alone they show a hint instead of opening anything. A `.blf` goes through the bus-recording open flow (see "Opening a Bus Recording" below); recent files, drag-and-drop and the command line open the same way.
   - Apply Config… (#105) — opens a file dialog filtered to `.mvc` files; applies that workspace's tabs/stripes/signal selections onto whichever measurement(s) are already loaded, without opening any file the config itself records. Prompts to map each of the config's saved measurement slots onto an already-loaded measurement (or "None" to drop it); every other loaded measurement, and the pool's own Primary/Sync state, are left untouched. Automatically opens Save Workspace As… afterward so the result can be saved as a new file. Disabled when nothing is loaded.
   - Save Workspace (Ctrl+S) / Save Workspace As… (Ctrl+Shift+S) — saves the full session to a `.mvc` file (#106): every tab (name, plot|AST divider width, AST column widths), every tab's plot-stripe layout (names/sizes/active stripe), every active signal (colors, stripe/measurement placement, axis grouping, zoom, cursor state, selection), every loaded measurement (path, short name, offset, Primary, Sync state), and window/splitter layout
   - Import Labels… / Export Labels… (#143) — bulk import/export of a Vector CANape-style `.lab` label list. Import opens a file dialog filtered to `*.lab`; each group in the file becomes a new Plot Stripe in the active tab, named after the group, populated with every candidate signal name that matches exactly against any currently loaded measurement; a group that ends up with nothing newly plotted (no matches, or every match already active) gets no stripe. A summary dialog lists not-found and already-active-skipped names, shown only when there's something to report. Export writes one group per stripe in the active tab (using the stripe's name and each signal's native channel name), skipping stripes with nothing exportable and excluding virtual signals; disabled until at least one measurement (Import) or active signal (Export) exists.
-  - Replace Measurement — submenu listing every loaded *real* measurement by its short name (#122; virtual measurements excluded, #147 — they have no file to replace); selecting one opens a file dialog and swaps that measurement's underlying file in place, keeping its short name, position, offset, Primary status, and Sync membership; every other loaded measurement is untouched; disabled/empty when nothing (replaceable) is loaded
+  - Replace Measurement — submenu listing every loaded *real* measurement by its short name (#122; virtual measurements excluded, #147 — they have no file to replace); selecting one opens a file dialog (MDF or `.blf`, either direction; a `.blf` goes through the bus-recording open flow first, and choosing the same `.blf` pre-fills the DBC files it is decoded with now — this is how a recording's databases are changed, #199) and swaps that measurement's underlying file in place, keeping its short name, position, offset, Primary status, and Sync membership; every other loaded measurement is untouched; disabled/empty when nothing (replaceable) is loaded
   - Close Measurement — submenu listing every loaded measurement by its short name, real or virtual (#103); selecting one closes it, warning first if it still has active signals; disabled/empty when nothing is loaded
   - Recently opened files (up to 4; shown between Open… and Preferences when non-empty)
   - Preferences… (Ctrl+, — opens Preferences dialog)
@@ -133,13 +133,30 @@ Two display modes, chosen via Preferences → Signals → "Signal Browser view" 
 
 ---
 
+## Opening a Bus Recording (#199)
+
+Opening a `.blf` (Vector CAN log) runs these steps, in this order, before anything in the window changes:
+
+1. The Replace vs. Add prompt, if a measurement is already loaded.
+2. **Progress dialog** "Open Bus Recording" — reads the file, application-modal, with a Cancel button. Cancelling changes nothing.
+3. **Database dialog** "Databases for *file*" — a table of DBC files with a **Bus channel** combo each ("All channels", or one of the recording's `CAN<n>` channels; a remembered channel the recording lacks shows as "CAN<n> (not in recording)"), **Add…/Remove/Move Up/Move Down** buttons, and a live preview line ("Decodes X% of the CAN frames (a of b) into N message groups. K IDs stay undecoded."; a DBC that can't be parsed is named here in red). Earlier files take precedence; a file set to one channel takes precedence over one set to all channels. The OK button reads **Open** and is disabled while the list is empty. When several `.blf` files are opened together, a **Use these databases for all remaining recordings** checkbox skips the dialog for the rest (unless the list decodes nothing there). If the chosen files can't be read or decode none of the frames, the dialog stays open with the error, without reading the file again. Cancel aborts the open, changing nothing.
+4. The "keep signals?" question, then the load itself.
+
+The dialog is pre-filled from, in order: the databases the recording is decoded with now (Replace with the same file), `.dbc` files chosen in the same Open selection, the only `.dbc` in the recording's folder, the list last confirmed for this recording, the list last confirmed for any recording. Remembered files that no longer exist are left out and named above the table.
+
+A saved workspace reopens its recordings with their saved DBC files and no dialog; the dialog appears only when a saved DBC is missing, can't be read, or decodes nothing, and cancelling it leaves the open tabs untouched.
+
+A recording's signals appear in the Signal Browser in message groups named "`CAN<n> · <message>`", or "`CAN<n> · <message> · SA 0x<xx>`" for a J1939 message per source address. A damaged file opens with what could be read and a status-bar notice.
+
+---
+
 ## Measurement Info Box (Left Panel) (#103)
 
 Below the Signal Browser in the same left panel. Always tabbed, one tab per loaded measurement — even with only one loaded, so the panel's structure doesn't change as measurements are added or removed. Each tab shows:
 
 - A header row with a **Primary** checkbox (exactly one measurement is Primary at all times; checking a different tab's box unchecks the previous one), an editable **short name** field (defaults "M1", "M2", ... by load order; rejects a name already used by another loaded measurement, reverting the edit), and a `(virtual)` badge (#147) shown only for a plugin-contributed measurement with no real file behind it.
 - Below that, a right-aligned actions row (#122) with a **Replace…** button (opens a file dialog and swaps this measurement's file in place, keeping its short name/position/offset/Primary/Sync membership; every other loaded measurement is untouched — disabled for a virtual measurement, #147, since it has no file to browse to) and a **Close** button (same flow/confirmation as the File ▸ Close Measurement submenu, just a second entry point).
-- The existing read-only metadata below: File, Format (e.g. "MDF 4.10", or "BLF (CANoe 17.0.0)" for a bus recording), Author, Recorded, Duration, Comment, and any other MDF metadata fields present.
+- The existing read-only metadata below: File, Format (e.g. "MDF 4.10", or "BLF (CANoe 17.0.0)" for a bus recording), Author, Recorded, Duration, Comment, and any other MDF metadata fields present. A bus recording adds frames per channel, each DBC file with its channel setting ("Database 1", …), unmatched CAN frames, and skipped non-CAN frames.
 
 The Primary measurement's X-axis row is always drawn topmost in the plot area, and is the reference measurement when Sync Measurements is active. Closing the Primary measurement reassigns Primary to the first-loaded of the remaining measurements automatically.
 
