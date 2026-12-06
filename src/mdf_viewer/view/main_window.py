@@ -31,6 +31,7 @@ from PyQt6.QtCore import (
     QEvent,
     QSize,
     Qt,
+    QTimer,
 )
 from PyQt6.QtGui import QAction, QCursor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -256,7 +257,11 @@ class _PluginOverviewDialog(QDialog):
 
 
 _MDF_FILE_FILTER = "MDF Files (*.mf4 *.mdf *.dat);;All Files (*)"
-_ALL_FILE_FILTER = "All Supported Files (*.mf4 *.mdf *.dat *.mvc);;MDF Files (*.mf4 *.mdf *.dat);;MDF Viewer Config (*.mvc);;All Files (*)"
+_ALL_FILE_FILTER = (
+    "All Supported Files (*.mf4 *.mdf *.dat *.blf *.dbc *.mvc);;"
+    "MDF Files (*.mf4 *.mdf *.dat);;Bus Recordings (*.blf);;"
+    "MDF Viewer Config (*.mvc);;All Files (*)"
+)
 _MVC_FILE_FILTER = "MDF Viewer Config (*.mvc);;All Files (*)"
 _LAB_FILE_FILTER = "Label List (*.lab);;All Files (*)"
 _GITHUB_URL = "https://github.com/andalf-74/MDF-Viewer"
@@ -1351,6 +1356,9 @@ class MainWindow(QMainWindow):
         # Table pair; the Info/Properties drawer stays outside, shared ──
         self._tab_counter = 1
         self._parked_page: QSplitter | None = None
+        # The bus-recording open flow (#199) runs nested event loops (read
+        # progress, database dialog); while it runs, other opens are refused.
+        self._bus_flow = None
         self._tab_widget = QTabWidget()
         self._tab_widget.setTabBar(_TabBar())
         self._tab_widget.setTabsClosable(True)
@@ -2217,28 +2225,50 @@ class MainWindow(QMainWindow):
         self._controller.toggle_measurements_synchronized()
 
     def _on_file_dropped(self, path) -> None:
-        if self._controller is None:
-            return
-        if Path(path).suffix.lower() == ".mvc":
-            self._load_config(Path(path))
-            return
-        # Replace-vs-Add prompting (when applicable) happens inside
-        # _load_files() itself, so drag-drop gets the same choice as
-        # File > Open once >=1 measurement is already loaded (REQ-FILE-020).
-        self._load_file(path)
+        # Deferred: the open may show dialogs and a read progress loop, which
+        # must not run inside the drop event handler itself (#199).
+        QTimer.singleShot(0, lambda: self.open_paths([path]))
 
     def _on_load_file(self) -> None:
-        if self._controller is None:
+        if self._controller is None or self._refuse_while_bus_flow():
             return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Open File", "", _ALL_FILE_FILTER
         )
-        if not paths:
+        if paths:
+            self.open_paths(paths)
+
+    def open_paths(self, paths: list[str | Path]) -> None:
+        """Open *paths* the way every entry point does (File ▸ Open, recent
+        files, drag-and-drop, command line): a single `.mvc` is a workspace
+        load (REQ-FILE-013), anything else a measurement load, with `.blf`
+        files going through the bus-recording flow (REQ-FILE-014)."""
+        if self._controller is None or not paths or self._refuse_while_bus_flow():
             return
         if len(paths) == 1 and Path(paths[0]).suffix.lower() == ".mvc":
             self._load_config(Path(paths[0]))
         else:
+            # Replace-vs-Add prompting (when applicable) happens inside
+            # _load_files() itself, so every entry point gets the same
+            # choice once >=1 measurement is already loaded (REQ-FILE-020).
             self._load_files(paths)
+
+    def _refuse_while_bus_flow(self) -> bool:
+        """True (with a status message) while a bus recording is being opened."""
+        if self._bus_flow is None:
+            return False
+        self.show_status("Please finish opening the bus recording first.", log=False)
+        return True
+
+    def _run_bus_flow(self, paths, **kwargs):
+        """Prepare *paths* through a BusOpenFlow; None if the user cancelled."""
+        from mdf_viewer.view.bus_open_flow import BusOpenFlow
+
+        self._bus_flow = BusOpenFlow(self._settings, self)
+        try:
+            return self._bus_flow.prepare(paths, **kwargs)
+        finally:
+            self._bus_flow = None
 
     def _ask_replace_or_add(self) -> str | None:
         """Prompt Replace vs. Add when >=1 measurement is already loaded (REQ-FILE-020).
@@ -2278,12 +2308,33 @@ class MainWindow(QMainWindow):
         """
         if self._controller is None:
             return
+        from mdf_viewer.view.bus_open_flow import is_dbc
+
+        if all(is_dbc(p) for p in paths):
+            # REQ-FILE-016: DBC files only decode a bus recording.
+            QMessageBox.information(
+                self, "Open File",
+                "DBC files are not opened on their own. Choose them together "
+                "with a .blf bus recording, or add them in the database "
+                "dialog when opening the recording.",
+            )
+            return
 
         mode = "replace"
         if self._controller.measurement_count > 0:
             mode = self._ask_replace_or_add()
             if mode is None:
                 return
+
+        # Bus recordings are read and decoded before anything changes, so a
+        # cancel leaves the app untouched (REQ-BUS-022, 033). Keep-signals
+        # is asked only afterwards, for the same reason.
+        requests = self._run_bus_flow(paths)
+        if requests is None:
+            self.show_status("Open cancelled.", log=False)
+            return
+        if not requests:
+            return
 
         snapshots = self._collect_snapshots_if_keeping() if mode == "replace" else {}
 
@@ -2293,11 +2344,14 @@ class MainWindow(QMainWindow):
             clear_status=lambda: self.statusBar().clearMessage(),
         ):
             if mode == "replace":
-                result = self._controller.replace_measurements(paths)
+                result = self._controller.replace_measurements(requests)
             else:
-                result = self._controller.add_measurements(paths)
+                result = self._controller.add_measurements(requests)
 
         self._sync_measurements_action.setEnabled(self._controller.measurement_count >= 2)
+
+        for notice in result.notices:
+            self.show_status(notice, 10000)  # REQ-BUS-112
 
         if result.failed:
             lines = "\n".join(f"{Path(p).name}: {err}" for p, err in result.failed)
@@ -2727,6 +2781,11 @@ class MainWindow(QMainWindow):
         dlg.exec()  # dialog shows "restart required" on success; no state update needed here
 
     def closeEvent(self, event) -> None:
+        if self._bus_flow is not None:
+            # Closing mid-open cancels the open; the window stays (#199).
+            self._bus_flow.cancel()
+            event.ignore()
+            return
         if self._should_prompt_save_on_close():
             path = self._controller.current_config_path if self._controller else None
             if path is not None:
@@ -3008,7 +3067,4 @@ class MainWindow(QMainWindow):
         self._session.apply_config()
 
     def _on_open_recent(self, path: Path) -> None:
-        if Path(path).suffix.lower() == ".mvc":
-            self._load_config(Path(path))
-        else:
-            self._load_file(path)
+        self.open_paths([path])

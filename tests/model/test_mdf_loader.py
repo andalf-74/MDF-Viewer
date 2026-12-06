@@ -236,8 +236,9 @@ def test_measurement_info_file_name(loader: MdfLoader, mdf4_path: Path) -> None:
 
 
 @pytest.mark.requirement("REQ-MDF-050")
+@pytest.mark.requirement("REQ-MDF-053")
 def test_measurement_info_version(loader: MdfLoader) -> None:
-    assert "4" in loader.measurement_info().mdf_version
+    assert loader.measurement_info().mdf_version.startswith("MDF 4")
 
 
 @pytest.mark.requirement("REQ-MDF-050")

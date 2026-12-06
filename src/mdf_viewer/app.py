@@ -182,13 +182,12 @@ def run(argv: list[str]) -> int:
     import sys
     from pathlib import Path
 
-    from PyQt6.QtCore import QSize, Qt
+    from PyQt6.QtCore import QSize, Qt, QTimer
     from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import QApplication, QMessageBox, QSplashScreen
+    from PyQt6.QtWidgets import QApplication, QSplashScreen
 
     from mdf_viewer import __version__
     from mdf_viewer.controller.app_controller import AppController
-    from mdf_viewer.errors import MdfLoadError
     from mdf_viewer.license.license_manager import LicenseManager
     from mdf_viewer.logging_config import configure_logging, install_excepthook
     from mdf_viewer.model.mdf_loader import MdfLoader
@@ -350,13 +349,9 @@ def run(argv: list[str]) -> int:
     if len(argv) > 1:
         path = Path(argv[1])
         if path.is_file():
-            if path.suffix.lower() == ".mvc":
-                window.open_config(path)
-            else:
-                try:
-                    controller.load_file(path)
-                except MdfLoadError as exc:
-                    QMessageBox.critical(window, "Load Error", str(exc))
+            # Deferred into the event loop: a .blf shows a read progress
+            # dialog and its database dialog (#199, REQ-FILE-014).
+            QTimer.singleShot(0, lambda: window.open_paths([path]))
 
     exit_code = app.exec()
     logger.info("MDF-Viewer shutting down")

@@ -106,6 +106,14 @@ def test_mbox_set_measurements_shows_version(mbox: MeasurementInfoBox) -> None:
     assert "4.10" in _all_texts(_form_texts(_page(mbox)))
 
 
+@pytest.mark.requirement("REQ-MDF-053")
+def test_mbox_format_row_label(mbox: MeasurementInfoBox) -> None:
+    m = _make_measurement(mdf_version="BLF (CANoe 17.0.0)")
+    mbox.set_measurements([m], m)
+    texts = _all_texts(_form_texts(_page(mbox)))
+    assert "Format" in texts and "BLF (CANoe 17.0.0)" in texts
+
+
 @pytest.mark.requirement("REQ-MDF-050")
 def test_mbox_set_measurements_shows_author(mbox: MeasurementInfoBox) -> None:
     m = _make_measurement(author="Bob")

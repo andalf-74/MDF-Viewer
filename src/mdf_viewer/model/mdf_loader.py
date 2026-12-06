@@ -119,7 +119,7 @@ class MdfLoader:
 
         return MeasurementInfo(
             file_name=self._path.name,
-            mdf_version=str(mdf.version),
+            mdf_version=f"MDF {mdf.version}",
             author=author,
             recorded_at=recorded_at,
             duration_s=duration_s,

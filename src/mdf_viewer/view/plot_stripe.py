@@ -65,7 +65,7 @@ if TYPE_CHECKING:
         def on_move(self, token: object, scene_pos: QPointF) -> None: ...
         def on_release(self, token: object, scene_pos: QPointF) -> None: ...
 
-_MDF_SUFFIXES = {'.mf4', '.mdf', '.dat'}
+_MDF_SUFFIXES = {'.mf4', '.mdf', '.dat', '.blf'}
 
 _PG_SYMBOL: dict[str, str] = {
     "circle": "o",

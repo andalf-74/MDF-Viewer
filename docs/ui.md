@@ -139,7 +139,7 @@ Below the Signal Browser in the same left panel. Always tabbed, one tab per load
 
 - A header row with a **Primary** checkbox (exactly one measurement is Primary at all times; checking a different tab's box unchecks the previous one), an editable **short name** field (defaults "M1", "M2", ... by load order; rejects a name already used by another loaded measurement, reverting the edit), and a `(virtual)` badge (#147) shown only for a plugin-contributed measurement with no real file behind it.
 - Below that, a right-aligned actions row (#122) with a **Replace…** button (opens a file dialog and swaps this measurement's file in place, keeping its short name/position/offset/Primary/Sync membership; every other loaded measurement is untouched — disabled for a virtual measurement, #147, since it has no file to browse to) and a **Close** button (same flow/confirmation as the File ▸ Close Measurement submenu, just a second entry point).
-- The existing read-only metadata below: File, MDF version, Author, Recorded, Duration, Comment, and any other MDF metadata fields present.
+- The existing read-only metadata below: File, Format (e.g. "MDF 4.10", or "BLF (CANoe 17.0.0)" for a bus recording), Author, Recorded, Duration, Comment, and any other MDF metadata fields present.
 
 The Primary measurement's X-axis row is always drawn topmost in the plot area, and is the reference measurement when Sync Measurements is active. Closing the Primary measurement reassigns Primary to the first-loaded of the remaining measurements automatically.
 

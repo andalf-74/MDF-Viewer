@@ -32,6 +32,7 @@ def app_mocks():
     with (
         patch("PyQt6.QtWidgets.QApplication") as mock_qapp_cls,
         patch("PyQt6.QtWidgets.QMessageBox") as mock_msgbox_cls,
+        patch("PyQt6.QtCore.QTimer") as mock_timer_cls,
         patch("PyQt6.QtWidgets.QSplashScreen"),
         patch("PyQt6.QtGui.QIcon"),
         patch("PyQt6.QtGui.QPainter"),
@@ -49,6 +50,9 @@ def app_mocks():
     ):
         mock_qapp_cls.return_value.primaryScreen.return_value.devicePixelRatio.return_value = 1.0
         mock_settings_cls.return_value.plugins_dir = None
+        # The command-line open is deferred into the event loop (#199);
+        # run it straight away here.
+        mock_timer_cls.singleShot.side_effect = lambda _ms, fn: fn()
         yield {
             "window": mock_window_cls.return_value,
             "controller": mock_controller_cls.return_value,
@@ -73,8 +77,18 @@ def test_run_with_measurement_path_argv_loads_it(app_mocks, tmp_path: Path) -> N
 
     run(["mdf-viewer", str(mf4)])
 
-    app_mocks["controller"].load_file.assert_called_once_with(mf4)
-    app_mocks["window"].open_config.assert_not_called()
+    app_mocks["window"].open_paths.assert_called_once_with([mf4])
+    app_mocks["controller"].load_file.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-FILE-014")
+def test_run_with_blf_path_argv_goes_through_open_paths(app_mocks, tmp_path: Path) -> None:
+    blf = tmp_path / "drive.blf"
+    blf.touch()
+
+    run(["mdf-viewer", str(blf)])
+
+    app_mocks["window"].open_paths.assert_called_once_with([blf])
 
 
 @pytest.mark.requirement("REQ-FILE-080")
@@ -84,7 +98,8 @@ def test_run_with_mvc_path_argv_opens_config_instead(app_mocks, tmp_path: Path) 
 
     run(["mdf-viewer", str(mvc)])
 
-    app_mocks["window"].open_config.assert_called_once_with(mvc)
+    # open_paths() routes a single .mvc to a workspace load (REQ-FILE-013).
+    app_mocks["window"].open_paths.assert_called_once_with([mvc])
     app_mocks["controller"].load_file.assert_not_called()
 
 
@@ -95,7 +110,7 @@ def test_run_with_nonexistent_argv_path_loads_nothing(app_mocks, tmp_path: Path)
     run(["mdf-viewer", str(missing)])
 
     app_mocks["controller"].load_file.assert_not_called()
-    app_mocks["window"].open_config.assert_not_called()
+    app_mocks["window"].open_paths.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

@@ -303,7 +303,7 @@ def _clean_text(text: str) -> str:
 def _measurement_rows(info: MeasurementInfo) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = [("File", info.file_name)]
     if info.mdf_version:
-        rows.append(("MDF version", info.mdf_version))
+        rows.append(("Format", info.mdf_version))
     if info.author:
         rows.append(("Author", info.author))
     if info.recorded_at:

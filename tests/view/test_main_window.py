@@ -2613,6 +2613,26 @@ def test_on_add_signals_no_status_when_none_skipped(
 # _on_file_dropped
 # ---------------------------------------------------------------------------
 
+def _drop(window: MainWindow, path) -> None:
+    """Drop *path* and run the deferred open immediately (#199: a drop opens
+    via QTimer.singleShot(0, ...), outside the drop event handler)."""
+    with patch("mdf_viewer.view.main_window.QTimer.singleShot",
+               side_effect=lambda _ms, fn: fn()):
+        window._on_file_dropped(path)
+
+
+@pytest.mark.requirement("REQ-FILE-011")
+def test_file_drop_is_deferred_out_of_the_drop_handler(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path, qtbot
+) -> None:
+    mock_controller.measurement_count = 0
+    mock_controller.replace_measurements.return_value = LoadResult(succeeded=[MagicMock()])
+    path = tmp_path / "test.mf4"
+    wired._on_file_dropped(path)
+    mock_controller.replace_measurements.assert_not_called()
+    qtbot.waitUntil(lambda: mock_controller.replace_measurements.called, timeout=2000)
+    mock_controller.replace_measurements.assert_called_once_with([path])
+
 @pytest.mark.requirement("REQ-FILE-011")
 def test_file_dropped_loads_when_no_file_loaded(
     wired: MainWindow, mock_controller: MagicMock, tmp_path
@@ -2621,7 +2641,7 @@ def test_file_dropped_loads_when_no_file_loaded(
     mock_controller.measurement_count = 0
     mock_controller.replace_measurements.return_value = LoadResult(succeeded=[MagicMock()])
     path = tmp_path / "test.mf4"
-    wired._on_file_dropped(path)
+    _drop(wired, path)
     mock_controller.replace_measurements.assert_called_once_with([path])
 
 
@@ -2633,7 +2653,7 @@ def test_file_dropped_asks_confirmation_when_file_loaded(
     mock_controller.measurement_count = 1
     path = tmp_path / "test.mf4"
     with patch.object(wired, "_ask_replace_or_add", return_value=None) as mock_ask:
-        wired._on_file_dropped(path)
+        _drop(wired, path)
     mock_ask.assert_called_once()
     mock_controller.replace_measurements.assert_not_called()
     mock_controller.add_measurements.assert_not_called()
@@ -2648,7 +2668,7 @@ def test_file_dropped_replaces_when_replace_chosen(
     mock_controller.replace_measurements.return_value = LoadResult(succeeded=[MagicMock()])
     path = tmp_path / "test.mf4"
     with patch.object(wired, "_ask_replace_or_add", return_value="replace"):
-        wired._on_file_dropped(path)
+        _drop(wired, path)
     mock_controller.replace_measurements.assert_called_once_with([path])
     mock_controller.add_measurements.assert_not_called()
 
@@ -2662,7 +2682,7 @@ def test_file_dropped_adds_when_add_chosen(
     mock_controller.add_measurements.return_value = LoadResult(succeeded=[MagicMock()])
     path = tmp_path / "test.mf4"
     with patch.object(wired, "_ask_replace_or_add", return_value="add"):
-        wired._on_file_dropped(path)
+        _drop(wired, path)
     mock_controller.add_measurements.assert_called_once_with([path])
     mock_controller.replace_measurements.assert_not_called()
 
@@ -2679,7 +2699,7 @@ def test_file_dropped_error_shows_message_box(
         failed=[(str(path), MdfLoadError("corrupt"))]
     )
     with patch("mdf_viewer.view.main_window.QMessageBox.critical") as mock_crit:
-        wired._on_file_dropped(path)
+        _drop(wired, path)
     mock_crit.assert_called_once()
 
 
@@ -3338,9 +3358,9 @@ def test_on_open_recent_routes_mdf(
     mdf.touch()
     window._controller = mock_controller
 
-    with patch.object(window, "_load_file") as mock_lf:
+    with patch.object(window, "_load_files") as mock_lf:
         window._on_open_recent(mdf)
-        mock_lf.assert_called_once_with(mdf)
+        mock_lf.assert_called_once_with([mdf])
 
 
 # ---------------------------------------------------------------------------
@@ -6325,3 +6345,103 @@ def test_set_plugin_loader_hooks_forwards_state_hooks_to_session(window: MainWin
     assert window._session._collect_plugin_state is collect
     assert window._session._restore_plugin_state is restore
     assert window._plugin_state_present_hook is present
+
+
+# ---------------------------------------------------------------------------
+# Bus recordings in the open flow (#199 M6)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.requirement("REQ-FILE-015")
+def test_open_filter_lists_blf_and_dbc() -> None:
+    from mdf_viewer.view.main_window import _ALL_FILE_FILTER
+
+    all_supported = _ALL_FILE_FILTER.split(";;")[0]
+    assert "*.blf" in all_supported and "*.dbc" in all_supported
+    assert "Bus Recordings (*.blf)" in _ALL_FILE_FILTER
+
+
+@pytest.mark.requirement("REQ-FILE-016")
+def test_dbc_only_selection_opens_nothing(wired: MainWindow, mock_controller: MagicMock) -> None:
+    mock_controller.measurement_count = 0
+    with patch("mdf_viewer.view.main_window.QMessageBox.information") as info:
+        wired._load_files(["/d/a.dbc", "/d/b.DBC"])
+    info.assert_called_once()
+    mock_controller.replace_measurements.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-BUS-022")
+@pytest.mark.requirement("REQ-BUS-033")
+def test_cancelled_bus_flow_changes_nothing(wired: MainWindow, mock_controller: MagicMock) -> None:
+    mock_controller.measurement_count = 1
+    with (
+        patch.object(wired, "_ask_replace_or_add", return_value="replace"),
+        patch.object(wired, "_run_bus_flow", return_value=None),
+        patch.object(wired, "_collect_snapshots_if_keeping") as snapshots,
+    ):
+        wired._load_files(["/r/drive.blf"])
+    snapshots.assert_not_called()
+    mock_controller.replace_measurements.assert_not_called()
+    mock_controller.add_measurements.assert_not_called()
+
+
+def test_keep_signals_is_asked_after_the_bus_flow(wired: MainWindow, mock_controller: MagicMock) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    order = []
+    request = OpenRequest("/r/drive.blf", loader=MagicMock())
+    mock_controller.measurement_count = 1
+    mock_controller.replace_measurements.return_value = LoadResult(succeeded=[MagicMock()])
+    with (
+        patch.object(wired, "_ask_replace_or_add", return_value="replace"),
+        patch.object(wired, "_run_bus_flow",
+                     side_effect=lambda p: order.append("flow") or [request]),
+        patch.object(wired, "_collect_snapshots_if_keeping",
+                     side_effect=lambda: order.append("snapshots") or {}),
+    ):
+        wired._load_files(["/r/drive.blf"])
+    assert order == ["flow", "snapshots"]
+    mock_controller.replace_measurements.assert_called_once_with([request])
+
+
+@pytest.mark.requirement("REQ-BUS-112")
+def test_load_notices_are_shown_in_the_status_bar(wired: MainWindow, mock_controller: MagicMock) -> None:
+    mock_controller.measurement_count = 0
+    mock_controller.replace_measurements.return_value = LoadResult(
+        succeeded=[MagicMock()], notices=["drive.blf: The file is damaged."])
+    with (
+        patch.object(wired, "_run_bus_flow", side_effect=lambda p: list(p)),
+        patch.object(wired, "show_status") as status,
+    ):
+        wired._load_files(["/r/drive.blf"])
+    status.assert_any_call("drive.blf: The file is damaged.", 10000)
+
+
+def test_opens_are_refused_while_a_bus_flow_runs(wired: MainWindow, mock_controller: MagicMock) -> None:
+    wired._bus_flow = MagicMock()
+    with patch.object(wired, "_load_files") as load, patch.object(wired, "_load_config") as cfg:
+        wired.open_paths(["/r/a.mf4"])
+        wired.open_paths(["/r/w.mvc"])
+    load.assert_not_called()
+    cfg.assert_not_called()
+
+
+def test_closing_the_window_during_a_bus_flow_cancels_it(wired: MainWindow) -> None:
+    from PyQt6.QtGui import QCloseEvent
+
+    flow = MagicMock()
+    wired._bus_flow = flow
+    event = QCloseEvent()
+    wired.closeEvent(event)
+    flow.cancel.assert_called_once()
+    assert not event.isAccepted()
+    wired._bus_flow = None
+
+
+@pytest.mark.requirement("REQ-FILE-055")
+def test_recent_blf_goes_through_the_bus_flow(wired: MainWindow, mock_controller: MagicMock, tmp_path) -> None:
+    blf = tmp_path / "drive.blf"
+    blf.touch()
+    mock_controller.measurement_count = 0
+    with patch.object(wired, "_run_bus_flow", return_value=None) as flow:
+        wired._on_open_recent(blf)
+    flow.assert_called_once_with([blf])
