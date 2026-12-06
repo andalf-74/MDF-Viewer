@@ -242,7 +242,7 @@ class BusDatabaseDialog(QDialog):
             except DbcLoadError as exc:
                 self._preview_label.setText(f"<span style='color:#c0392b'>{exc}</span>")
                 return
-        plan = match_recording(self._recording.store, parsed)
+        plan = match_recording(self._recording, parsed)
         text = (
             f"Decodes {plan.decoded_share:.1%} of the CAN frames "
             f"({plan.decoded_frames:,} of {plan.total_frames:,}) "

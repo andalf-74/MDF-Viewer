@@ -88,7 +88,7 @@ class BlfLoader:
         or NoFramesMatchedError when the list decodes no frame (REQ-BUS-115).
         """
         parsed = [(load_dbc(path), channel) for path, channel in databases]
-        plan = match_recording(recording.store, parsed)
+        plan = match_recording(recording, parsed)
         if plan.decoded_frames == 0:
             name = Path(recording.path).name
             if not parsed:
@@ -152,7 +152,7 @@ class BlfLoader:
             raise MdfLoadError(f"Channel [{group_index}][{channel_index}] not found") from exc
 
         try:
-            ts, payloads, lengths = merged_frames(self._recording.store, group.keys)
+            ts, payloads, lengths = merged_frames(self._recording.decode_store, group.keys)
             timestamps, samples, invalid = decode_signal(
                 ts, payloads, lengths, signal,
                 j1939=group.message.is_j1939,
@@ -213,6 +213,11 @@ class BlfLoader:
         extra["Unmatched CAN frames"] = (
             f"{self._plan.unmatched_frames:,} ({ids} distinct ID{'' if ids == 1 else 's'})"
         )
+        transport = rec.transport
+        if transport.completed or transport.incomplete:
+            extra["J1939 transfers"] = (
+                f"{transport.completed:,} reassembled, {transport.incomplete:,} incomplete"
+            )
         for bus, count in sorted(rec.skipped_by_bus.items()):
             if count:
                 extra[f"Skipped {bus} frames"] = f"{count:,}"
@@ -269,7 +274,7 @@ class BlfLoader:
             return signals
         mux_values: dict[str, np.ndarray] = {}
         try:
-            _ts, payloads, lengths = merged_frames(self._recording.store, group.keys)
+            _ts, payloads, lengths = merged_frames(self._recording.decode_store, group.keys)
         except Exception:  # noqa: BLE001
             return signals
         listed = []

@@ -222,6 +222,40 @@ def test_measurement_info(loader: BlfLoader):
     assert loader.databases == [(str(_dbc_path(loader)), None)]
 
 
+# -- J1939 transport protocol (#203) ---------------------------------------------
+
+DM1_SA21 = 0x18FECA21
+
+
+def _dm1_dbc(tmp_path: Path) -> Path:
+    body = message("DM1", DM1_SA21, [
+        'SG_ Lamp : 0|8@1+ (1,0) [0|0] "" ECU',
+        'SG_ Slot2 : 80|8@1+ (1,0) [0|0] "" ECU',
+    ], size=20)
+    return write_dbc(tmp_path / "dm1.dbc", body, j1939_ids=[("DM1", DM1_SA21)])
+
+
+@pytest.mark.requirement("REQ-BUS-160")
+@pytest.mark.requirement("REQ-BUS-163")
+@pytest.mark.requirement("REQ-BUS-173")
+def test_reassembled_messages_are_decoded_with_single_frames(tmp_path: Path):
+    from tests.model.blf_writer import bam_transfer, frames_to_objects
+
+    long_dm1 = bytes([5]) + bytes(9) + bytes([42]) + bytes(9)  # Slot2 at byte 10 = 42
+    objects = [can_message(1.0, 1, DM1_SA21, bytes([3]) + bytes(7))]
+    objects += frames_to_objects(bam_transfer(2.0, 1, 0x21, 0xFECA, long_dm1))
+    objects += frames_to_objects(bam_transfer(5.0, 1, 0x21, 0xFECA, long_dm1)[:-1])  # cut off
+    loader = BlfLoader.build(read_blf(write_blf(tmp_path / "dm1.blf", objects)),
+                             [(_dm1_dbc(tmp_path), None)])
+    assert [g.name for g in loader.channel_tree()] == ["CAN1 · DM1 · SA 0x21"]
+    data, _meta = _load(loader, "CAN1 · DM1 · SA 0x21", "Lamp")
+    assert list(data.samples) == [3.0, 5.0]
+    assert list(data.timestamps) == pytest.approx([1.0, 2.15])
+    extra = loader.measurement_info().extra
+    assert extra["J1939 transfers"] == "1 reassembled, 1 incomplete"
+    assert extra["Unmatched CAN frames"] == "0 (0 distinct IDs)"
+
+
 def _dbc_path(loader: BlfLoader) -> Path:
     return Path(loader.databases[0][0])
 
@@ -240,7 +274,14 @@ _EXAMPLE_DBC = glob.glob(str(Path(__file__).parents[2] / "data" / "blf_example" 
 @pytest.mark.skipif(not (_EXAMPLE_BLF and _EXAMPLE_DBC), reason="example recording not present")
 def test_real_example_decodes_like_canmatrix():
     loader = BlfLoader.build(read_blf(_EXAMPLE_BLF[0]), [(_EXAMPLE_DBC[0], None)])
-    assert len(loader.channel_tree()) == 220
+    # 220 groups from single frames (#199) + 11 from reassembled J1939
+    # transport-protocol messages (#203).
+    names = {g.name for g in loader.channel_tree()}
+    assert len(names) == 231
+    for sa in (0x03, 0x13, 0x21, 0x4A):
+        assert f"CAN2 · DM01_{sa:02X} · SA 0x{sa:02X}" in names
+    assert {"CAN2 · EC1 · SA 0x00", "CAN2 · TCFG · SA 0x03", "CAN2 · VI_00 · SA 0x00"} <= names
+    assert loader.measurement_info().extra["J1939 transfers"] == "1,205 reassembled, 2 incomplete"
     data, meta = _load(loader, "CAN2 · EEC1 · SA 0x00", "EngSpeed")
     assert meta.sample_count == 22047
     assert (meta.min_value, meta.max_value) == (851.0, 3035.5)

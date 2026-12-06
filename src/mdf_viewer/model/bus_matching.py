@@ -14,6 +14,12 @@ Rules (bus-recordings.md):
 - Second pass, only if the first found nothing: a J1939 message with the
   frame's PGN and any source address (REQ-BUS-051).
 - Everything else is counted as unmatched (REQ-BUS-053).
+- Reassembled J1939 transport-protocol messages (transport keys, #203) take
+  only the two J1939 passes (REQ-BUS-162) and join the same groups as single
+  frames (REQ-BUS-163). They never add to the frame totals: a raw TP.CM/TP.DT
+  frame counts as decoded when it matches a message itself or belongs to a
+  transfer whose announced PGN and sender match one, complete or not
+  (REQ-BUS-165/166).
 """
 
 from __future__ import annotations
@@ -23,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mdf_viewer.model.bus_database import BusDatabase, BusMessage, j1939_pgn
-from mdf_viewer.model.bus_frames import FrameStore, RawFrameKey
+from mdf_viewer.model.bus_frames import BlfRecording, FrameStore, RawFrameKey
 
 
 @dataclass(frozen=True)
@@ -72,26 +78,55 @@ class _Index:
 
 
 def match_recording(
-    store: FrameStore, databases: Sequence[tuple[BusDatabase, int | None]]
+    recording: BlfRecording, databases: Sequence[tuple[BusDatabase, int | None]]
 ) -> MatchPlan:
-    """Match every raw frame key in *store* against *databases*.
+    """Match a recording's frames and reassembled messages against *databases*.
 
-    *databases* is the dialog's list: (database, bus channel or None for
-    "All channels"), in list order.
+    The one entry point for the loader and the database dialog's preview,
+    so both see the same groups and counts. *databases* is the dialog's
+    list: (database, bus channel or None for "All channels"), in list order.
     """
+    return match_store(recording.decode_store, databases, recording.transport.attributions)
+
+
+def match_store(
+    store: FrameStore,
+    databases: Sequence[tuple[BusDatabase, int | None]],
+    attributions: dict[RawFrameKey, dict[RawFrameKey, int]] | None = None,
+) -> MatchPlan:
+    """Match every frame key in *store* against *databases*.
+
+    *attributions* (from `TransportResult`) says how many frames of each raw
+    TP key belong to the transfers of each transport key.
+    """
+    attributions = attributions or {}
     indexes = [_Index(db) for db, _channel in databases]
     groups: dict[tuple[int, int, int, int | None], list[RawFrameKey]] = {}
     messages: dict[tuple[int, int, int, int | None], BusMessage] = {}
     total = unmatched = 0
     unmatched_ids: set[tuple[int, bool]] = set()
+    resolved: dict[RawFrameKey, tuple[int, BusMessage] | None] = {}
+
+    def resolve(key: RawFrameKey) -> tuple[int, BusMessage] | None:
+        if key not in resolved:
+            resolved[key] = _match_key(key, databases, indexes)
+        return resolved[key]
 
     for key in store.keys():
-        count = store.count(key)
-        total += count
-        found = _match_key(key, databases, indexes)
-        if found is None:
-            unmatched += count
-            unmatched_ids.add((key.can_id, key.extended))
+        found = resolve(key)
+        if not key.transport:
+            count = store.count(key)
+            total += count
+            if found is None:
+                decoded = sum(
+                    n for tkey, n in attributions.get(key, {}).items()
+                    if resolve(tkey) is not None
+                )
+                if count > decoded:
+                    unmatched += count - decoded
+                    unmatched_ids.add((key.can_id, key.extended))
+                continue
+        elif found is None:
             continue
         db_index, message = found
         source = (key.can_id & 0xFF) if message.is_j1939 else None
@@ -138,6 +173,8 @@ def _match_key(key: RawFrameKey, databases, indexes: list[_Index]) -> tuple[int,
             message = index.j1939.get((pgn, source))
             if message is not None:
                 return i, message
+        if key.transport:
+            continue  # reassembled messages match J1939 messages only (REQ-BUS-162)
         message = index.exact.get((key.can_id, key.extended))
         if message is not None:
             return i, message

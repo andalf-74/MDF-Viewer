@@ -70,6 +70,22 @@ def test_open_disabled_while_list_is_empty(qtbot, rec, tmp_path):
 
 
 @pytest.mark.requirement("REQ-BUS-032")
+@pytest.mark.requirement("REQ-BUS-165")
+def test_preview_counts_tp_frames_through_reassembled_messages(qtbot, tmp_path):
+    from tests.model.blf_writer import bam_transfer, frames_to_objects, write_blf
+    from tests.model.dbc_text import message, write_dbc
+
+    blf = write_blf(tmp_path / "tp.blf", frames_to_objects(
+        bam_transfer(0.0, 1, 0x21, 0xFECA, bytes(20))))
+    dm1 = write_dbc(tmp_path / "dm1.dbc",
+                    message("DM1", 0x18FECA21, ['SG_ Lamp : 0|8@1+ (1,0) [0|0] "" ECU']),
+                    j1939_ids=[("DM1", 0x18FECA21)])
+    d = _dialog(qtbot, read_blf(blf), [(str(dm1), None)])
+    # Only the reassembled message matches; its 4 TP frames count as decoded.
+    assert "100.0%" in d.preview_text() and "(4 of 4)" in d.preview_text()
+
+
+@pytest.mark.requirement("REQ-BUS-032")
 def test_preview_updates_with_list_and_channel(qtbot, rec, tmp_path):
     body = str(body_dbc(tmp_path / "body.dbc"))
     d = _dialog(qtbot, rec, [(body, None)])
