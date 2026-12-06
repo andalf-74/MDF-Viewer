@@ -4,7 +4,9 @@ Part of the `docs/requirements/` collection — the single source of truth for
 *what* the application does. This file covers opening Vector BLF bus
 recordings and decoding their CAN frames into signals using one or more DBC
 databases, so that a bus recording becomes an ordinary measurement alongside
-MDF files (#199, scoped by the #195 spike and a grill-me recorded on #199).
+MDF files (#199, scoped by the #195 spike and a grill-me recorded on #199),
+including J1939 transport-protocol reassembly (#203, grill-me recorded on
+#203).
 
 **Out of scope here:**
 - How a loaded measurement is handled once it is open. That is the same for
@@ -14,7 +16,8 @@ MDF files (#199, scoped by the #195 spike and a grill-me recorded on #199).
 - Showing undecoded frames as raw byte signals: #200.
 - A streaming frame store for very large recordings: #201.
 - MDF invalidation bits: #202.
-- Reassembling J1939 transport-protocol (multi-packet) messages: #203.
+- Transport protocols other than J1939-21 TP — J1939 Extended TP (ETP),
+  J1939-22 (J1939 on CAN FD) and ISO-TP (ISO 15765-2): #206.
 - LIN, FlexRay and Ethernet decoding.
 - Screen layout (`docs/ui.md`) and module structure (`docs/api.md`).
 
@@ -105,9 +108,47 @@ any applicable DBC file are counted, and the count of such frames and of their
 distinct IDs is reported in the measurement's file-level information
 (REQ-BUS-101); the Signal Browser lists only signals decoded from matched
 messages [REQ-BUS-053]. J1939 transport-protocol frames (TP.CM and TP.DT)
-are matched and decoded like any other frame: as the DBC messages that
-define them, if any, otherwise counted as unmatched frames under
-REQ-BUS-053 [REQ-BUS-054].
+are matched and decoded like any other frame, as the DBC messages that
+define them, in addition to the reassembly of the messages they carry
+(below) [REQ-BUS-054].
+
+## J1939 Transport Protocol
+
+A J1939 message longer than 8 bytes travels as a transport-protocol
+transfer: a TP.CM frame (PGN 0xEC00) announces it, and TP.DT frames
+(PGN 0xEB00) carry its data, either broadcast (BAM) or point-to-point
+(RTS/CTS). Reassembly applies to every BLF recording, with no setting.
+
+Every complete transfer in classical CAN frames, BAM or RTS/CTS, is
+reassembled into one message holding the announced number of bytes, taken
+from its TP.DT packets in sequence-number order [REQ-BUS-160]. A reassembled
+message's timestamp is that of its last TP.DT packet [REQ-BUS-161]. A
+reassembled message is matched by the PGN its TP.CM frame announces and the
+sender's source address, following REQ-BUS-050–052, and its signals are
+decoded like those of a single frame [REQ-BUS-162]. Reassembled messages and
+single frames with the same bus channel, matched DBC message and source
+address form one channel group, whose samples from both are in time order
+[REQ-BUS-163]. Simultaneous transfers on the same bus channel are kept apart
+by their source and destination addresses; the destination address takes
+no part in matching or group naming [REQ-BUS-164]. A TP.CM or TP.DT frame
+counts as decoded, in the database dialog's preview (REQ-BUS-032) and in
+the unmatched-frame count (REQ-BUS-053), when it matches a DBC message
+itself or belongs to a transfer whose reassembled message matched one;
+otherwise it counts as unmatched [REQ-BUS-165].
+
+A transfer gives a message only when all of its announced TP.DT packets
+have arrived; an incomplete transfer gives no sample to any signal
+[REQ-BUS-170]. A transfer is incomplete when any of these happens before
+its last packet: the recording ends; more than 750 ms pass between the
+TP.CM frame and the first TP.DT packet or between two consecutive TP.DT
+packets (J1939-21's T1); the same sender starts a new transfer to the same
+destination; either side sends a TP.CM Abort [REQ-BUS-171]. A transfer is
+also incomplete when a TP.DT packet carries a sequence number above the
+announced packet count, or when the announced size does not fit the
+announced packet count of 7 data bytes each [REQ-BUS-172]. The
+measurement's file-level information shows the number of reassembled and
+of incomplete transfers in a "J1939 transfers" row, e.g. "1,203
+reassembled, 2 incomplete", when either is above zero [REQ-BUS-173].
 
 ## Channel Groups and Signal Names
 
@@ -155,7 +196,10 @@ samples, ignoring invalid samples, the same way as for MDF signals
 messages the SPN and PGN where known, are shown as additional signal
 information [REQ-BUS-088]. A frame whose payload is shorter than its DBC
 message gives a sample to each signal lying wholly inside the received
-payload, and no sample to any signal extending beyond it [REQ-BUS-089].
+payload; for a message not marked as J1939, a signal extending beyond the
+payload gets no sample at that frame [REQ-BUS-089]. A message marked as
+J1939 varies its length by design (e.g. DM1 with fewer active trouble codes),
+so the J1939 rule REQ-BUS-095 applies instead.
 
 ## J1939 Invalid Values
 
@@ -171,7 +215,9 @@ keeps its timestamp and has no value, so it is drawn as a gap and handled
 as described in `plotting.md`'s "Invalid Samples (Gaps)" section
 [REQ-BUS-091]. Every raw value of a signal in a message not marked as J1939,
 and of a J1939 signal whose bit length has no defined J1939 valid range, is
-a valid sample [REQ-BUS-092]. The Signal Info Box shows how many of a
+a valid sample [REQ-BUS-092]. For a message marked as J1939, a signal
+extending beyond the payload of a frame or reassembled message gets an
+invalid sample at that timestamp [REQ-BUS-095]. The Signal Info Box shows how many of a
 signal's samples are invalid when that number is above zero
 [REQ-BUS-093].
 
@@ -186,8 +232,9 @@ last frame; the number of frames on each bus channel; and each DBC file used
 with its bus-channel setting [REQ-BUS-100]. It also shows the number of
 unmatched CAN frames and their distinct IDs (REQ-BUS-053), and, only when
 above zero, the number of skipped frames per bus type (REQ-BUS-012), the
-number of malformed DBC entries skipped (REQ-BUS-114), and the damaged-file
-notice (REQ-BUS-112) [REQ-BUS-101]. The user text annotations recorded in the
+number of malformed DBC entries skipped (REQ-BUS-114), the reassembled and
+incomplete J1939 transfers (REQ-BUS-173), and the damaged-file notice
+(REQ-BUS-112) [REQ-BUS-101]. The user text annotations recorded in the
 BLF file (text objects with source 0), if any, are shown as the
 measurement's comment, in recorded order; text objects the logging tool
 writes for its own use (any other source) are ignored [REQ-BUS-102].
