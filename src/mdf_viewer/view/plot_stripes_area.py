@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
@@ -522,7 +523,9 @@ class PlotStripesArea(QWidget):
             x_arrays = [
                 self._signal_stripe[a].resampled_x(a) for a in signals
             ]
-            x_arrays = [arr for arr in x_arrays if arr is not None and len(arr)]
+            # Invalid (NaN) axis values are skipped (#199, REQ-XAXIS-025).
+            x_arrays = [arr[np.isfinite(arr)] for arr in x_arrays if arr is not None]
+            x_arrays = [arr for arr in x_arrays if len(arr)]
             if not x_arrays:
                 return
             t_min = min(float(arr.min()) for arr in x_arrays)

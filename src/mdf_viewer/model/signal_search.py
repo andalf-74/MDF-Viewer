@@ -86,7 +86,10 @@ def find_match(rows: list[SearchRow], after: float | None) -> float | None:
         idx = np.searchsorted(ts, grid, side="right") - 1
         valid = idx >= 0
         vals = np.where(valid, samples[np.clip(idx, 0, len(samples) - 1)], np.nan)
-        mask &= _OPS[row.operator](vals, row.value) & valid
+        # An invalid (NaN) sample satisfies no condition, "≠" included —
+        # np.not_equal(nan, v) is True, so it is masked out explicitly
+        # (REQ-SEARCH-033).
+        mask &= _OPS[row.operator](vals, row.value) & valid & ~np.isnan(vals)
 
     hits = np.nonzero(mask)[0]
     if hits.size == 0:

@@ -238,7 +238,9 @@ class PluginContext:
     def get_samples(self, signal_view: PluginSignalView) -> tuple["np.ndarray", "np.ndarray"] | None:
         """Timestamps/values for *signal_view*, or None if it's since been removed (REQ-PLUGIN-090).
 
-        Always returns copies, never the application's live arrays.
+        Always returns copies, never the application's live arrays. Invalid
+        samples (e.g. J1939 "not available" values in a bus recording) keep
+        their timestamps and are NaN in the values (REQ-PLUGIN-587).
         """
         active = self._app.find_active_signal_by_id(signal_view._signal_token)
         if active is None:
@@ -290,7 +292,8 @@ class PluginContext:
         channel has been detached (REQ-PLUGIN-583). Raises ChannelLoadError
         if the channel can't be provided as numeric samples, or on any
         other read failure (REQ-PLUGIN-584/585). Reading a virtual channel
-        runs its resolver (REQ-PLUGIN-586).
+        runs its resolver (REQ-PLUGIN-586). Invalid samples keep their
+        timestamps and are NaN in the values (REQ-PLUGIN-587).
 
         Synchronous: call it from the GUI thread only. Each call reads
         afresh; there is no caching contract.

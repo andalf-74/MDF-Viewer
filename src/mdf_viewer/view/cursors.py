@@ -22,8 +22,11 @@ TWO cursors, only the cursor nearest the mouse pointer shows its labels.
 
 from __future__ import annotations
 
+import math
+
 from typing import TYPE_CHECKING, Callable
 
+import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtCore import QObject
@@ -632,7 +635,13 @@ class CursorStripesView(QObject):
                     self._labels[key] = (lbl, vb)
                 lbl, _ = self._labels[key]
                 em = active.metadata.enum_map
-                if em and active.enum_display_cursor:
+                if math.isnan(y):
+                    # An invalid sample (REQ-PLOT-351/353): checked before
+                    # int(round()), which raises on NaN; the label needs a
+                    # finite Y to sit at.
+                    text = "n/a"
+                    y = _label_y_for_invalid(active, x, vb)
+                elif em and active.enum_display_cursor:
                     iv = int(round(y))
                     label = em.get(iv)
                     text = f"{label} ({iv})" if label is not None else f"{y:.4g}"
@@ -744,3 +753,21 @@ class CursorStripesView(QObject):
         # TWO, "active": show only the cursor nearest the mouse
         return cursor_idx == self._nearest_cursor
 
+
+def _label_y_for_invalid(active: ActiveSignal, x: float, vb) -> float:
+    """Where to put an "n/a" cursor label (#199): at the last valid sample at
+    or before display time *x*, else at the vertical centre of the view."""
+    ts = active.data.timestamps
+    ys = active.data.samples
+    offset = active.measurement.offset_s if active.measurement is not None else 0.0
+    end = int(np.searchsorted(ts, x - offset, side="right"))
+    # Invalid samples come singly or in short runs: look back a little
+    # before falling back to a full scan.
+    for i in range(end - 1, max(end - 64, 0) - 1, -1):
+        if np.isfinite(ys[i]):
+            return float(ys[i])
+    valid = np.flatnonzero(np.isfinite(ys[:end]))
+    if len(valid):
+        return float(ys[valid[-1]])
+    y_lo, y_hi = vb.viewRange()[1]
+    return (y_lo + y_hi) / 2.0

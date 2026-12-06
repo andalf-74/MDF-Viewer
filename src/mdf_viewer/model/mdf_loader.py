@@ -273,8 +273,11 @@ class MdfLoader:
         max_val: float | None = None
         if data.sample_count > 0:
             try:
-                min_val = float(np.nanmin(samples))
-                max_val = float(np.nanmax(samples))
+                # Valid samples only; an all-invalid channel has no min/max (#199).
+                finite = samples[np.isfinite(samples)]
+                if len(finite):
+                    min_val = float(finite.min())
+                    max_val = float(finite.max())
             except Exception:
                 pass
 

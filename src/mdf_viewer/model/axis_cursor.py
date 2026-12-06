@@ -37,7 +37,24 @@ def time_to_axis_render_x(axis: "ActiveSignal", time: float) -> float:
         return 0.0
     clamped = min(max(time, float(ts[0])), float(ts[-1]))
     value = interpolate(axis, clamped)
-    return value if value is not None else 0.0
+    if value is None:
+        return 0.0
+    if np.isnan(value):
+        # An invalid axis sample (#199, REQ-XAXIS-025): a render coordinate
+        # must be finite, so use the nearest valid axis value, preferring
+        # the one before *time*.
+        return _nearest_valid_value(axis, clamped)
+    return value
+
+
+def _nearest_valid_value(axis: "ActiveSignal", time: float) -> float:
+    xs = axis.data.samples
+    ts = axis.display_timestamps
+    valid = np.flatnonzero(np.isfinite(xs))
+    if len(valid) == 0:
+        return 0.0
+    pos = int(np.searchsorted(ts[valid], time, side="right"))
+    return float(xs[valid[pos - 1]] if pos > 0 else xs[valid[0]])
 
 
 def nearest_instant_by_value(
@@ -63,8 +80,12 @@ def nearest_instant_by_value(
     if len(xs) == 0:
         return current_time if current_time is not None else 0.0
     diffs = np.abs(xs - target_value)
-    min_diff = diffs.min()
-    candidate_idxs = np.flatnonzero(diffs == min_diff)
+    finite = np.isfinite(diffs)
+    if not finite.any():
+        # No valid axis sample (or a non-finite target): nothing to snap to.
+        return current_time if current_time is not None else 0.0
+    min_diff = diffs[finite].min()
+    candidate_idxs = np.flatnonzero(diffs == min_diff)  # NaN never compares equal
     if current_time is None:
         return float(ts[candidate_idxs[0]])
     candidate_times = ts[candidate_idxs]
@@ -88,11 +109,22 @@ def step_by_axis_value(
     if len(xs) == 0:
         return current_time
     start = int(np.argmin(np.abs(ts - current_time)))
-    base_value = xs[start]
     step = 1 if direction > 0 else -1
+    base_value = float(xs[start])
+    if np.isnan(base_value):
+        # Starting on an invalid axis sample (#199): compare against the
+        # last valid value behind the step direction, if any.
+        behind = xs[:start][::-1] if step > 0 else xs[start + 1:]
+        valid = behind[np.isfinite(behind)]
+        base_value = float(valid[0]) if len(valid) else float("nan")
     i = start
+    last_valid = start if np.isfinite(xs[start]) else None
     while 0 <= i + step < len(ts):
         i += step
-        if abs(float(xs[i] - base_value)) >= amount:
+        value = float(xs[i])
+        if np.isnan(value):
+            continue  # invalid samples are stepped over (REQ-XAXIS-025)
+        last_valid = i
+        if np.isnan(base_value) or abs(value - base_value) >= amount:
             return float(ts[i])
-    return float(ts[i])
+    return float(ts[last_valid if last_valid is not None else i])

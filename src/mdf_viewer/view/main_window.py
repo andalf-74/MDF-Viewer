@@ -23,6 +23,7 @@ data-loading or plotting logic.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -1006,10 +1007,12 @@ class MainWindow(QMainWindow):
         with the selected signal(s)' current Cursor 1 value (REQ-SEARCH-013)."""
         if self._controller is None:
             return
+        # An invalid (NaN) Cursor 1 value pre-fills nothing, like no value (#199).
         prefill = {
             signal: value
             for signal in selected
             if (value := self._controller.cursor1_value_for(signal)) is not None
+            and not math.isnan(value)
         }
         self._open_search_dialog(prefill)
 

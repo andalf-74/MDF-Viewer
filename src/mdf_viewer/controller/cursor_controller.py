@@ -13,6 +13,8 @@ a single authoritative list (owned by AppController).
 
 from __future__ import annotations
 
+import math
+
 from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
@@ -686,6 +688,8 @@ class CursorController:
             val2 = _interpolate(axis_signal, self._positions[1])
             if val1 is None or val2 is None:
                 return "Δ = —"
+            if math.isnan(val1) or math.isnan(val2):
+                return f"Δ = {INVALID_TEXT}"
             unit = axis_signal.metadata.unit
             suffix = f" {unit}" if unit else ""
             return f"Δ = {abs(val2 - val1):.4g}{suffix}"
@@ -694,10 +698,16 @@ class CursorController:
 
 
 
+#: Shown for a cursor value read from an invalid sample (REQ-PLOT-351/353).
+INVALID_TEXT = "n/a"
+
+
 def _fmt(value: float | None) -> str:
     """Format a cursor value for display in the table."""
     if value is None:
         return ""
+    if math.isnan(value):
+        return INVALID_TEXT
     return f"{value:.6g}"
 
 
@@ -709,6 +719,9 @@ def _fmt_value(value: float | None, enum_map: dict[int, str], enum_display: bool
     """
     if value is None:
         return ""
+    if math.isnan(value):
+        # Checked before int(round()), which raises on NaN (REQ-PLOT-353).
+        return INVALID_TEXT
     if enum_map and enum_display:
         key = int(round(value))
         label = enum_map.get(key)

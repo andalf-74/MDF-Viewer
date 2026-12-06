@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QPen
@@ -93,6 +94,18 @@ def _make_pen(color, width: int, style: str) -> QPen:
     pen = pg.mkPen(color=color, width=width)
     pen.setStyle(_QT_PEN_STYLE.get(style, Qt.PenStyle.SolidLine))
     return pen
+
+
+
+def _finite(values) -> np.ndarray:
+    """*values* without invalid (NaN/inf) samples: Y ranges are computed from
+    valid samples only (#199, REQ-PLOT-352). Python's min()/max() over a list
+    containing NaN give order-dependent results, so filtering is required,
+    not just nanmin."""
+    arr = np.asarray(values)
+    if arr.dtype.kind != "f":
+        return arr
+    return arr[np.isfinite(arr)]
 
 
 class _ViewBox(pg.ViewBox):
@@ -660,6 +673,25 @@ class PlotStripe(QWidget):
             return resample_to_axis(self._axis_signal, active)
         return active.display_timestamps, active.data.samples
 
+    def _set_curve_data(self, curve, x, y) -> None:
+        """Give *curve* its data, choosing downsampling to suit it (#199).
+
+        pyqtgraph's "peak" downsampling takes each bin's max/min, so a single
+        invalid (NaN) sample blanks its whole bin, and a curve with scattered
+        invalid samples all but vanishes when zoomed out (REQ-PLOT-350). A
+        curve containing NaN is therefore drawn without downsampling;
+        clipToView still limits it to the visible range. Every other curve
+        keeps peak downsampling.
+        """
+        if self._monotonic_x:
+            y_arr = np.asarray(y)
+            has_nan = y_arr.dtype.kind == "f" and bool(np.isnan(y_arr).any())
+            if has_nan:
+                curve.setDownsampling(ds=1, auto=False)
+            else:
+                curve.setDownsampling(auto=True, method="peak")
+        curve.setData(x, y)
+
     def _viewspace_xy(self, active: ActiveSignal):
         """Return the (x, y) arrays in current shared-X-axis space for
         *active* (#86, REQ-XAXIS-060): the cached resampled arrays (already
@@ -732,10 +764,9 @@ class PlotStripe(QWidget):
         )
         if self._monotonic_x:
             curve.setClipToView(True)
-            curve.setDownsampling(auto=True, method="peak")
         vb.addItem(curve)
         x, y = self._curve_xy(active)
-        curve.setData(x, y)
+        self._set_curve_data(curve, x, y)
 
         active.curve = curve
         active.view_box = vb
@@ -940,7 +971,7 @@ class PlotStripe(QWidget):
         spd = self._data[active]
         spd.curve.opts["stepMode"] = "right" if enabled else False
         x, y = self._curve_xy(active)
-        spd.curve.setData(x, y)
+        self._set_curve_data(spd.curve, x, y)
         if self._axis_signal is not None:
             spd.resampled = (x, y)
 
@@ -978,7 +1009,7 @@ class PlotStripe(QWidget):
         if active not in self._data:
             return
         x, y = self._curve_xy(active)
-        self._data[active].curve.setData(x, y)
+        self._set_curve_data(self._data[active].curve, x, y)
         if self._axis_signal is not None:
             self._data[active].resampled = (x, y)
 
@@ -998,6 +1029,9 @@ class PlotStripe(QWidget):
                 self._data[a].resampled[0] for a in visible_signals
                 if self._data[a].resampled is not None and len(self._data[a].resampled[0])
             ]
+            if not x_arrays:
+                return
+            x_arrays = [arr for arr in map(_finite, x_arrays) if len(arr)]
             if not x_arrays:
                 return
             t_min = min(float(arr.min()) for arr in x_arrays)
@@ -1033,10 +1067,10 @@ class PlotStripe(QWidget):
                 # the axis signal's own covered span (REQ-XAXIS-022).
                 all_ys = [
                     y for a in members if a in self._data and self._data[a].resampled is not None
-                    for y in self._data[a].resampled[1].tolist()
+                    for y in _finite(self._data[a].resampled[1]).tolist()
                 ]
             else:
-                all_ys = [y for a in members for y in a.data.samples.tolist()]
+                all_ys = [y for a in members for y in _finite(a.data.samples).tolist()]
             if not all_ys:
                 continue
             y_min, y_max = min(all_ys), max(all_ys)
@@ -1061,7 +1095,7 @@ class PlotStripe(QWidget):
         self._axis_signal = axis
         for active, spd in self._data.items():
             x, y = self._curve_xy(active)
-            spd.curve.setData(x, y)
+            self._set_curve_data(spd.curve, x, y)
             spd.resampled = (x, y) if axis is not None else None
 
     def set_background(self, color: tuple[int, int, int]) -> None:
@@ -1104,7 +1138,7 @@ class PlotStripe(QWidget):
                 if xs is None:
                     continue
                 mask = (xs >= x_min) & (xs <= x_max)
-                visible = ys[mask]
+                visible = _finite(ys[mask])
                 if len(visible):
                     ys_all.extend(visible.tolist())
 
@@ -1112,7 +1146,7 @@ class PlotStripe(QWidget):
                 all_ys = [
                     y for a in unit_signals
                     if (full_ys := self._viewspace_xy(a)[1]) is not None
-                    for y in full_ys.tolist()
+                    for y in _finite(full_ys).tolist()
                 ]
                 y_min = min(all_ys) if all_ys else -1.0
                 y_max = max(all_ys) if all_ys else 1.0
@@ -1155,7 +1189,7 @@ class PlotStripe(QWidget):
                 if xs is None:
                     continue
                 mask = (xs >= x_min) & (xs <= x_max)
-                visible = ys[mask]
+                visible = _finite(ys[mask])
                 if len(visible):
                     ys_all.extend(visible.tolist())
             if not ys_all:
@@ -1191,7 +1225,7 @@ class PlotStripe(QWidget):
                 if xs is None:
                     continue
                 mask = (xs >= x_min) & (xs <= x_max)
-                visible = ys[mask]
+                visible = _finite(ys[mask])
                 if len(visible):
                     ys_all.extend(visible.tolist())
             if not ys_all:

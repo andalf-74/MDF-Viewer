@@ -18,6 +18,12 @@ def interpolate(active: ActiveSignal, x: float) -> float | None:
     back to that measurement's own raw recorded time before indexing into
     its timestamps, so cursor values stay correct regardless of how far
     that measurement's axis has been panned.
+
+    Returns None when *x* is outside the signal's recorded range, and NaN
+    when the governing sample is invalid (#199, REQ-PLOT-351): the preceding
+    sample in step mode, or either neighbour when interpolating. NaN
+    propagates through the arithmetic, so that needs no special case here;
+    every caller must handle it.
     """
     ts = active.data.timestamps
     ys = active.data.samples

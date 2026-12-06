@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtWidgets import QFormLayout, QLabel, QWidget
 
@@ -83,6 +84,12 @@ class SignalStatisticsPlugin(Plugin):
             return
 
         _, values = samples
+        # Invalid samples arrive as NaN (REQ-PLUGIN-587); statistics cover
+        # the valid ones only.
+        values = values[np.isfinite(values)]
+        if len(values) == 0:
+            self._set_labels(_PLACEHOLDER, _PLACEHOLDER, _PLACEHOLDER)
+            return
         self._set_labels(f"{values.min():.4g}", f"{values.max():.4g}", f"{values.mean():.4g}")
 
     def _set_labels(self, min_text: str, max_text: str, mean_text: str) -> None:
