@@ -74,7 +74,9 @@ evaluated at every timestamp of the fastest-raster signal among only the
 rows included in that search [REQ-SEARCH-031]. All timestamps are compared
 on the shared display timeline used elsewhere in the application, so each
 signal's own measurement offset is applied before evaluation
-[REQ-SEARCH-032].
+[REQ-SEARCH-032]. An invalid sample (`plotting.md` REQ-PLOT-350) satisfies
+no condition, including "≠"; while a row's last-known sample is invalid,
+the conjunction does not hold [REQ-SEARCH-033].
 
 ## Search Execution
 

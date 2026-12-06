@@ -794,3 +794,21 @@ persists across application restarts, applies to tabs created later, and
 is off by default [REQ-PLOT-346]. A workspace saved before the Unit column
 existed restores its cursor-value column widths onto the cursor-value
 columns, with the Unit column keeping its default width [REQ-PLOT-347].
+
+## Invalid Samples (Gaps) (#199)
+
+A measurement can contain invalid samples: samples that have a timestamp
+but no valid value, such as J1939 "not available" values in a bus
+recording (`bus-recordings.md` REQ-BUS-090). An invalid sample is drawn as
+a gap: the curve is interrupted at it, with no line or step drawn through
+it from the neighbouring valid samples [REQ-PLOT-350]. At a cursor
+position whose value would come from an invalid sample — the preceding
+sample in step mode, or either neighbouring sample when interpolating —
+the cursor value label and the Active Signals Table's cursor-value column
+show "n/a" [REQ-PLOT-351]. Y autoranging, Zoom to Fit and Zoom Y to View
+compute a signal's range from its valid samples only; a signal with no
+valid sample in the range considered contributes nothing to it
+[REQ-PLOT-352]. The enum display options (REQ-PLOT-130) show "n/a" for an
+invalid sample instead of an enum label [REQ-PLOT-353]. Arrow-key stepping
+in samples mode (REQ-PLOT-090) steps over invalid samples the same as over
+valid ones, since they keep their timestamps [REQ-PLOT-354].

@@ -771,7 +771,9 @@ exported by the plugin API, whose message states the reason
 reported as a `ChannelLoadError` [REQ-PLUGIN-585]. A plugin can read any
 virtual channel, including one contributed by another plugin or by
 itself; reading it runs that virtual signal's resolver
-[REQ-PLUGIN-586].
+[REQ-PLUGIN-586]. Invalid samples (`plotting.md` REQ-PLOT-350) are
+returned as NaN values at their timestamps, both by reading a channel and
+by `get_samples()` for a plotted signal [REQ-PLUGIN-587].
 
 Reading is synchronous and intended to be called from the GUI thread
 only; the plugin documentation states this. Each call reads afresh — any

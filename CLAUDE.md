@@ -330,6 +330,17 @@ Also this session: while scoping a separate, deliberately-parked effort — a "S
 - **Filed [#194](https://github.com/andalf-74/MDF-Viewer/issues/194) (Backlog)** for an unrelated, harmless `QGraphicsGridLayout::removeAt: invalid index -1` warning found while live-testing M1.
 - **Next in the Signal Calculator chain:** #190 (plugin workspace state in `.mvc`), then #191/#192, then #172. SDK stubs for #189 follow at release via `docs/release.md`'s checklist.
 
+**#195 spike → #199 (open BLF bus recordings decoded with DBC files) — grill-me done and requirements written 2026-12-06 (uncommitted); no code yet.**
+- **#195 spike:** closed. Its findings are posted on #195: a built-in loader, not a plugin; lazy decoding; our own small BLF reader instead of python-can; canmatrix for DBC.
+- **#199 grill-me:** all 20 decisions are recorded in two comments on #199.
+- **Requirements:**
+  - New `docs/requirements/bus-recordings.md` (REQ-BUS-010–150).
+  - `file-handling.md`: REQ-FILE-014/015/055/062/109.
+  - `plotting.md`: "Invalid Samples (Gaps)", REQ-PLOT-350–354.
+  - REQ-SEARCH-033, REQ-XAXIS-025, REQ-PLUGIN-587, REQ-NFR-060/061.
+- **Next step:** architecture review.
+- **Backlog follow-ups filed during the grill-me:** #200 (raw byte signals for undecoded frames), #201 (streaming frame store for very large BLFs), #202 (honor MDF invalidation bits).
+
 **#196 (optional Unit column in the Active Signals Table) implemented 2026-12-04**, scoped as a lightweight Feature (four direct questions instead of a grill-me). Decisions: toggle in both the AST context menu (checkable "Show Unit Column", next to Shorten Signal Names) and Preferences ▸ Signals; one global `Settings.ast_unit_column_visible` (not per tab, not in `.mvc`); column placed right after Name, off by default, blank for unit-less signals; the X-Axis tab's pinned axis row shows its unit too. Inserting `_COL_UNIT = 3` shifted the cursor columns, so `set_column_widths()` maps a pre-#196 6-entry `.mvc` width list by skipping the Unit column (REQ-PLOT-347). New REQ-PLOT-344–347. Test-writing gotcha found here: a `wired` MainWindow test given a real `Settings` hangs at teardown, because the MagicMock controller looks like it has unsaved work and `closeEvent` opens a real modal "Save Workspace?" box. Set `prompt_save_config_on_close = False` in such tests. 2719 tests passing (plus the known Windows-path-literal failure on macOS). `docs/ui.md`/`docs/api.md`/`CHANGELOG.md` updated.
 
 **#197 (Merge/Sync Y-Axis unit check) fixed 2026-12-04**, scoped as a Bug: `MainWindow._on_merge_y_axis_requested`/`_on_sync_y_axis_requested` refused any selection whose `metadata.unit` strings differed (plain comparison, so `RPM` ≠ `rpm`). Per the user's choice the check was dropped entirely rather than made case-insensitive; grouping sensibly is left to the user. New REQ-PLOT-039; 6 regression tests in `tests/view/test_main_window.py`. 2702 tests passing (plus the known Windows-path-literal failure on macOS). `CHANGELOG.md` `[Unreleased] → Fixed` entry added.

@@ -70,3 +70,14 @@ affects only the drawn curve line — cursor value readout, interpolation,
 min/max statistics, and delta-time calculations always operate on the
 full-resolution underlying data, never the simplified rendering
 [REQ-NFR-051].
+
+## Bus Recording Read Performance (#199)
+
+Reading a 100 MB BLF file, up to the point where its database dialog
+appears (`bus-recordings.md` REQ-BUS-023), takes no more than 15 seconds on
+the development machine [REQ-NFR-060]. The frame index held for an open BLF
+measurement uses no more than 32 bytes per classical CAN frame
+[REQ-NFR-061]. Like REQ-NFR-040, these targets are verified by measurement
+against a real recording as part of each release that changes BLF reading,
+rather than by an automated test, since timings depend on the machine.
+Recordings far beyond this size are covered by #201.

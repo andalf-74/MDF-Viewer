@@ -20,7 +20,8 @@ inline so it can be cited from an issue or a test via
 ## Loading a Measurement File
 
 The application can hold one or more measurement files open at once —
-MDF3 or MDF4, in any combination — with no fixed technical maximum,
+MDF3, MDF4, or BLF bus recordings decoded with DBC files
+(`bus-recordings.md`), in any combination — with no fixed technical maximum,
 though the UI is designed around a small number of simultaneous
 measurements (a soft target of up to 3; see "Multiple Measurements"
 below) [REQ-FILE-010]. A measurement can be opened via the File ▸ Open
@@ -32,7 +33,13 @@ them immediately with no prompt, becoming the initial set of loaded
 measurements [REQ-FILE-012]. If the opened path is a `.mvc` file rather
 than a measurement file, it is handled as a session load (see "Session
 Persistence" below) instead of a direct measurement load, regardless of
-which entry point was used [REQ-FILE-013].
+which entry point was used [REQ-FILE-013]. If the opened path is a `.blf`
+file, it is opened through the bus-recording flow — read the file, then
+choose its DBC files (`bus-recordings.md` REQ-BUS-020–038) — regardless of
+which entry point was used, and is then loaded like any other measurement
+file [REQ-FILE-014]. The File ▸ Open dialog lists `.blf` files under "All
+Supported Files" and under their own "Bus Recordings (*.blf)" filter
+[REQ-FILE-015].
 
 Opening or dropping one or more files while at least one measurement is
 already loaded asks the user, once per operation, whether to Replace
@@ -141,7 +148,9 @@ shown to the user for quick reopening [REQ-FILE-052]. A path is added to
 the recent list only after it has been successfully loaded (or, for a
 save, successfully written); a failed load or save is never recorded
 [REQ-FILE-053]. Entries that no longer exist on disk are dropped from the
-list silently the next time it is presented [REQ-FILE-054].
+list silently the next time it is presented [REQ-FILE-054]. Reopening a
+`.blf` file from the recent list shows its database dialog, pre-filled per
+`bus-recordings.md` REQ-BUS-034 [REQ-FILE-055].
 
 ## Session Persistence (`.mvc` Configuration Files)
 
@@ -155,7 +164,14 @@ display-name-shortening rule; the window and splitter layout; and each
 active plugin's workspace state, with the plotted signals of its virtual
 measurements (`plugin-api.md`, "Workspace State (#190)") [REQ-FILE-061]. A session's per-tab stripe layout and full
 multi-measurement state are also captured — see "Session Scope: Stripes,
-Tabs, and Multi-Measurement" below.
+Tabs, and Multi-Measurement" below. For a BLF measurement, a saved session
+also captures its DBC file list with each file's bus-channel setting, stored
+as absolute or relative paths by the same preference as REQ-FILE-063.
+Restoring the session decodes the BLF file with that saved list and shows
+no database dialog; if any saved DBC file cannot be found, the database
+dialog is shown, pre-filled with the saved files that still exist, and
+names the missing ones; cancelling that dialog aborts the session load, the
+same as REQ-FILE-065 [REQ-FILE-062].
 
 The measurement path inside a `.mvc` file is stored either as an absolute
 path or relative to the `.mvc` file's own directory, per user preference
@@ -311,6 +327,13 @@ measurement through the same flow, and same active-signal warning, as
 the File ▸ Close Measurement submenu (REQ-FILE-028/029) — an additional
 entry point for an existing capability, not a behavior change
 [REQ-FILE-108].
+
+Replacing works between file types in both directions: an MDF measurement
+can be replaced with a BLF recording, and a BLF measurement with an MDF
+file or another BLF recording. Choosing a BLF file as the replacement opens
+the bus-recording flow (REQ-FILE-014) before the replacement takes effect,
+and cancelling that flow leaves the measurement being replaced unchanged
+[REQ-FILE-109].
 
 ## Applying a Config to Already-Loaded Measurements
 

@@ -76,7 +76,11 @@ outside the axis signal's own recorded time range, the same
 itself is not plotted against itself as a normal active signal with its
 own Y-axis [REQ-XAXIS-023]. The resampled position of every curve is
 computed on demand and is never stored as a separate signal or
-measurement [REQ-XAXIS-024].
+measurement [REQ-XAXIS-024]. An instant at which the axis signal's own
+sample is invalid (`plotting.md` REQ-PLOT-350) produces no point for any
+curve, and an instant at which another signal's looked-up value is invalid
+produces no point for that signal's curve; either way the curve shows a gap
+there [REQ-XAXIS-025].
 
 ## Active Signals Table Representation of the Axis Signal
 
