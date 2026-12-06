@@ -116,9 +116,7 @@ class BlfLoader:
             return
         self._open = False
         try:
-            close = getattr(self._recording.store, "close", None)
-            if close is not None:
-                close()
+            self._recording.close()
         except Exception:  # noqa: BLE001 — closing must never raise
             logger.exception("Closing the frame store of '%s' failed", self._recording.path)
 

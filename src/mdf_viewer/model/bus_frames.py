@@ -4,8 +4,10 @@ Pure data: no Qt, no DBC knowledge. `FrameStore` is the seam between reading
 a recording and decoding it: everything above it (matching, decoding,
 `BlfLoader`) only asks "give me this key's timestamps and payloads". The
 in-memory implementation here is the first one; a streaming store for very
-large recordings (#201) or a J1939 transport-protocol reassembly layer
-(#203) can be swapped in behind the same protocol.
+large recordings (#201) can be swapped in behind the same protocol. J1939
+transport-protocol messages reassembled by `j1939_tp` (#203) live in a
+second store under synthetic transport keys; `CombinedFrameStore` shows
+both as one.
 """
 
 from __future__ import annotations
@@ -21,13 +23,17 @@ class RawFrameKey(NamedTuple):
     """Identifies one stream of frames: same bus channel, same CAN ID.
 
     *channel* is 1-based, as BLF numbers it. *fd* is the frame's EDL flag
-    (a CAN FD frame), not the BLF object type it was stored in.
+    (a CAN FD frame), not the BLF object type it was stored in. *transport*
+    marks a synthetic key holding J1939 messages reassembled from
+    transport-protocol transfers (#203); its *can_id* is synthesised from the
+    TP.CM frame's priority, the announced PGN and the sender's address.
     """
 
     channel: int
     can_id: int
     extended: bool
     fd: bool
+    transport: bool = False
 
 
 class FrameStore(Protocol):
@@ -38,7 +44,10 @@ class FrameStore(Protocol):
     def count(self, key: RawFrameKey) -> int: ...
 
     def frames(self, key: RawFrameKey) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(timestamps float64[n], payloads uint8[n, width], lengths uint8[n]).
+        """(timestamps float64[n], payloads uint8[n, width], lengths[n]).
+
+        Lengths are uint8, or uint16 for transport keys (a reassembled J1939
+        message holds up to 1,785 bytes).
 
         Timestamps are seconds since the recording's header start time and
         ascending (stable-sorted at build time). Payload rows are padded with
@@ -159,6 +168,60 @@ class FrameStoreBuilder:
         return InMemoryFrameStore(data)
 
 
+class CombinedFrameStore:
+    """Read-only view over a raw store and a store of reassembled messages.
+
+    `keys()` returns both; `count`/`frames` dispatch on `key.transport`.
+    Closing it closes neither: the stores belong to their recording.
+    """
+
+    def __init__(self, raw: FrameStore, transport: FrameStore) -> None:
+        self._raw = raw
+        self._transport = transport
+
+    def _store(self, key: RawFrameKey) -> FrameStore:
+        return self._transport if key.transport else self._raw
+
+    def keys(self) -> list[RawFrameKey]:
+        return self._raw.keys() + self._transport.keys()
+
+    def count(self, key: RawFrameKey) -> int:
+        return self._store(key).count(key)
+
+    def frames(self, key: RawFrameKey) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._store(key).frames(key)
+
+    def channels(self) -> list[int]:
+        return sorted(set(self._raw.channels()) | set(self._transport.channels()))
+
+    def total_frames(self) -> int:
+        return self._raw.total_frames() + self._transport.total_frames()
+
+    def nbytes(self) -> int:
+        return self._raw.nbytes() + self._transport.nbytes()
+
+
+@dataclass
+class TransportResult:
+    """J1939 transport-protocol reassembly of one recording (#203)."""
+
+    #: The reassembled messages, under transport keys.
+    store: InMemoryFrameStore
+    #: Number of complete transfers (each gave one message).
+    completed: int = 0
+    #: Number of transfers that ended incomplete (REQ-BUS-170–172).
+    incomplete: int = 0
+    #: For each raw TP key: how many of its frames belong to the transfers of
+    #: each transport key, complete or not, both sides' frames included
+    #: (REQ-BUS-165/166). A transport key appears even when none of its
+    #: transfers completed.
+    attributions: dict[RawFrameKey, dict[RawFrameKey, int]] = field(default_factory=dict)
+
+    @classmethod
+    def empty(cls) -> TransportResult:
+        return cls(store=InMemoryFrameStore({}))
+
+
 @dataclass
 class BlfRecording:
     """Everything read from a BLF file before any DBC is applied."""
@@ -174,6 +237,24 @@ class BlfRecording:
     annotations: list[str] = field(default_factory=list)
     #: Set when the file was damaged partway through (REQ-BUS-112).
     damage: str | None = None
+    #: Reassembled J1939 transport-protocol messages (#203).
+    transport: TransportResult = field(default_factory=TransportResult.empty)
+
+    @property
+    def decode_store(self) -> CombinedFrameStore:
+        """The raw frames plus the reassembled messages, for matching and decoding.
+
+        `store` stays the raw frames only, for everything that counts or
+        measures what was on the bus.
+        """
+        return CombinedFrameStore(self.store, self.transport.store)
+
+    def close(self) -> None:
+        """Release the frame data. Safe to call more than once."""
+        close = getattr(self.store, "close", None)
+        if close is not None:
+            close()
+        self.transport = TransportResult.empty()
 
     @property
     def first_frame_s(self) -> float | None:

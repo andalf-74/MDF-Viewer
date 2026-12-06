@@ -332,9 +332,7 @@ def _folder_dbcs(path: str) -> list[str]:
 
 
 def _close_recording(recording: BlfRecording) -> None:
-    close = getattr(recording.store, "close", None)
-    if close is not None:
-        close()
+    recording.close()
 
 
 def _close_prepared(items: list) -> None:

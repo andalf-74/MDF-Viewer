@@ -20,12 +20,16 @@ Error handling (REQ-BUS-110–112):
   than, its header records (e.g. cut exactly between two containers) is
   reported as damaged the same way.
 - `is_cancelled()` returning True raises `BlfReadCancelled`.
+- After reading, J1939 transport-protocol transfers are reassembled
+  (`j1939_tp`, #203). A failure there is logged and leaves the recording
+  without reassembled messages; it never stops the file from opening.
 - Anything unexpected is converted into one of the above; nothing else
   escapes.
 """
 
 from __future__ import annotations
 
+import logging
 import struct
 import zlib
 from collections.abc import Callable
@@ -35,7 +39,15 @@ from pathlib import Path
 import numpy as np
 
 from mdf_viewer.errors import BlfReadCancelled, BlfReadError
-from mdf_viewer.model.bus_frames import BlfRecording, FrameStoreBuilder
+from mdf_viewer.model import j1939_tp
+from mdf_viewer.model.bus_frames import (
+    BlfRecording,
+    FrameStore,
+    FrameStoreBuilder,
+    TransportResult,
+)
+
+logger = logging.getLogger(__name__)
 
 # --- File and object headers ------------------------------------------------
 
@@ -139,16 +151,27 @@ class _Reader:
             damage = self._read_objects(f, file_size)
         if damage is None:
             damage = self._check_against_header(file_size)
+        store = self._builder.build()
         return BlfRecording(
             path=str(self._path),
             start_time=start_time,
             application=application,
-            store=self._builder.build(),
+            store=store,
             file_size=file_size,
             skipped_by_bus=self._skipped,
             annotations=self._annotations,
             damage=damage,
+            transport=self._reassemble(store),
         )
+
+    def _reassemble(self, store: FrameStore) -> TransportResult:
+        try:
+            return j1939_tp.reassemble(store, self._is_cancelled)
+        except BlfReadCancelled:
+            raise
+        except Exception:  # noqa: BLE001 — reassembly must never stop a file from opening
+            logger.exception("J1939 transport-protocol reassembly of '%s' failed", self._path.name)
+            return TransportResult.empty()
 
     def _read_file_header(self, f) -> tuple[datetime | None, str, int]:
         raw = f.read(_FILE_HEADER.size)

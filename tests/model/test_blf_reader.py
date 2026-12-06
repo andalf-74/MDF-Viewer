@@ -14,9 +14,11 @@ from mdf_viewer.model.bus_frames import RawFrameKey
 
 from tests.model.blf_writer import (
     app_text,
+    bam_transfer,
     can_fd_message,
     can_fd_message_64,
     can_message,
+    frames_to_objects,
     raw_object,
     write_blf,
 )
@@ -370,3 +372,45 @@ def test_frame_store_memory_per_classical_frame(tmp_path: Path):
     for key in store.keys():
         assert store.frames(key)[1].shape[1] == 8
     assert all(np.all(np.diff(store.frames(k)[0]) >= 0) for k in store.keys())
+
+
+# -- J1939 transport protocol (#203) --------------------------------------------
+
+
+@pytest.mark.requirement("REQ-BUS-160")
+def test_transport_protocol_transfers_are_reassembled_after_reading(tmp_path: Path):
+    data = bytes(range(20))
+    objects = _frames(5) + frames_to_objects(bam_transfer(10.0, 1, 0x21, 0xFECA, data))
+    rec = read_blf(write_blf(tmp_path / "a.blf", objects))
+    assert (rec.transport.completed, rec.transport.incomplete) == (1, 0)
+    (key,) = rec.transport.store.keys()
+    assert key.transport
+    # The raw store keeps the TP frames themselves; the decode store has both.
+    assert not any(k.transport for k in rec.store.keys())
+    assert rec.store.total_frames() == 5 + 4
+    assert rec.decode_store.total_frames() == 5 + 4 + 1
+    assert set(rec.decode_store.keys()) == set(rec.store.keys()) | {key}
+    _ts, payloads, lengths = rec.decode_store.frames(key)
+    assert bytes(payloads[0, :lengths[0]]) == data
+
+
+@pytest.mark.requirement("REQ-BUS-110")
+def test_a_reassembly_failure_still_opens_the_file(tmp_path: Path, monkeypatch):
+    from mdf_viewer.model import j1939_tp
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(j1939_tp, "reassemble", boom)
+    objects = _frames(5) + frames_to_objects(bam_transfer(10.0, 1, 0x21, 0xFECA, bytes(20)))
+    rec = read_blf(write_blf(tmp_path / "a.blf", objects))
+    assert rec.store.total_frames() == 9
+    assert rec.transport.completed == 0 and rec.transport.store.keys() == []
+
+
+def test_close_releases_raw_and_reassembled_frames(tmp_path: Path):
+    objects = frames_to_objects(bam_transfer(10.0, 1, 0x21, 0xFECA, bytes(20)))
+    rec = read_blf(write_blf(tmp_path / "a.blf", objects))
+    rec.close()
+    rec.close()
+    assert rec.store.keys() == [] and rec.transport.store.keys() == []

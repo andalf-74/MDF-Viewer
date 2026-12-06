@@ -62,6 +62,114 @@ def can_fd_message_64(t: float, channel: int, can_id: int, data: bytes, *, exten
     return _obj(101, head + data, round(t * 1e9))
 
 
+# --- J1939 transport protocol (#203) ----------------------------------------
+#
+# Frames are (time s, channel, 29-bit CAN ID, payload) tuples, so tests can
+# feed them to a FrameStoreBuilder directly (`frames_to_store`) or write
+# them into a BLF file (`frames_to_objects`).
+
+TpFrame = tuple[float, int, int, bytes]
+
+
+def tp_cm_id(source: int, destination: int, priority: int = 7) -> int:
+    return (priority << 26) | (0xEC << 16) | (destination << 8) | source
+
+
+def tp_dt_id(source: int, destination: int, priority: int = 7) -> int:
+    return (priority << 26) | (0xEB << 16) | (destination << 8) | source
+
+
+def tp_cm_data(control: int, pgn: int, size: int = 0, count: int = 0, byte4: int = 0xFF) -> bytes:
+    """TP.CM payload: control, size (LE), packet count, byte 4, PGN (LE)."""
+    return bytes([control, size & 0xFF, size >> 8, count, byte4,
+                  pgn & 0xFF, (pgn >> 8) & 0xFF, (pgn >> 16) & 0xFF])
+
+
+def tp_cts_data(pgn: int, packets: int, next_sequence: int) -> bytes:
+    """TP.CM CTS payload: packets to send, next sequence number, PGN (LE)."""
+    return bytes([0x11, packets, next_sequence, 0xFF, 0xFF,
+                  pgn & 0xFF, (pgn >> 8) & 0xFF, (pgn >> 16) & 0xFF])
+
+
+def tp_dt_data(sequence: int, chunk: bytes) -> bytes:
+    return bytes([sequence]) + chunk.ljust(7, bytes([0xFF]))
+
+
+def tp_packets(data: bytes) -> list[bytes]:
+    return [data[i:i + 7] for i in range(0, len(data), 7)]
+
+
+def bam_transfer(t0: float, channel: int, source: int, pgn: int, data: bytes, *,
+                 gap: float = 0.05, priority: int = 7, size: int | None = None,
+                 count: int | None = None) -> list[TpFrame]:
+    """A BAM transfer: TP.CM BAM at *t0*, then one TP.DT every *gap* seconds."""
+    packets = tp_packets(data)
+    size = len(data) if size is None else size
+    count = len(packets) if count is None else count
+    frames = [(t0, channel, tp_cm_id(source, 0xFF, priority),
+               tp_cm_data(0x20, pgn, size, count))]
+    for i, chunk in enumerate(packets, start=1):
+        frames.append((t0 + i * gap, channel, tp_dt_id(source, 0xFF, priority),
+                       tp_dt_data(i, chunk)))
+    return frames
+
+
+def rts_cts_transfer(t0: float, channel: int, source: int, destination: int, pgn: int,
+                     data: bytes, *, per_cts: int = 2, gap: float = 0.01,
+                     priority: int = 7, ack: bool = True) -> list[TpFrame]:
+    """An RTS/CTS transfer: RTS, then CTS rounds of *per_cts* packets, then EndOfMsgAck."""
+    packets = tp_packets(data)
+    t = t0
+    frames = [(t, channel, tp_cm_id(source, destination, priority),
+               tp_cm_data(0x10, pgn, len(data), len(packets), per_cts))]
+    seq = 1
+    while seq <= len(packets):
+        t += gap
+        frames.append((t, channel, tp_cm_id(destination, source, priority),
+                       tp_cts_data(pgn, per_cts, seq)))
+        for _ in range(per_cts):
+            if seq > len(packets):
+                break
+            t += gap
+            frames.append((t, channel, tp_dt_id(source, destination, priority),
+                           tp_dt_data(seq, packets[seq - 1])))
+            seq += 1
+    if ack:
+        t += gap
+        frames.append((t, channel, tp_cm_id(destination, source, priority),
+                       tp_cm_data(0x13, pgn, len(data), len(packets))))
+    return frames
+
+
+def frames_to_store(frames: list[TpFrame]):
+    """An InMemoryFrameStore holding *frames* (all extended, classical CAN)."""
+    import numpy as np
+
+    from mdf_viewer.model.bus_frames import FrameStoreBuilder
+
+    builder = FrameStoreBuilder()
+    if frames:
+        n = len(frames)
+        payloads = np.zeros((n, 8), dtype=np.uint8)
+        for row, (_t, _ch, _id, data) in enumerate(frames):
+            payloads[row, :len(data)] = np.frombuffer(data, dtype=np.uint8)
+        builder.add_chunk(
+            np.array([f[0] for f in frames], dtype=np.float64),
+            np.array([f[1] for f in frames], dtype=np.uint64),
+            np.array([f[2] for f in frames], dtype=np.uint64),
+            np.ones(n, dtype=bool),
+            np.zeros(n, dtype=bool),
+            payloads,
+            np.array([len(f[3]) for f in frames], dtype=np.uint8),
+        )
+    return builder.build()
+
+
+def frames_to_objects(frames: list[TpFrame]) -> list[bytes]:
+    """CAN_MESSAGE2 objects for *frames*, in time order."""
+    return [can_message(t, ch, can_id, data) for t, ch, can_id, data in sorted(frames, key=lambda f: f[0])]
+
+
 def app_text(text: str, *, source: int = 0, utf16: bool = False) -> bytes:
     raw = text.encode("utf-16-le") + b"\0\0" if utf16 else text.encode("cp1252") + b"\0"
     return _obj(65, struct.pack("<LLLL", source, 0, len(raw), 0) + raw)
