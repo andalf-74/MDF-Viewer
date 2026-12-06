@@ -111,6 +111,54 @@ class BusOpenFlow:
             result.append(req)
         return result
 
+    def prepare_saved(
+        self, items: Sequence[tuple[str, DatabaseList, Sequence[str]]]
+    ) -> list[OpenRequest] | None:
+        """Prepare recordings restored from a saved session (REQ-FILE-062).
+
+        Each item is (recording path, saved databases that still exist,
+        saved databases that are missing). A recording whose saved list is
+        complete and decodes it opens with no dialog; one with a missing,
+        unreadable or non-matching DBC, or with no saved list at all, shows
+        the database dialog. Returns one OpenRequest per item, in order, or
+        None when the user cancelled (loaders already built are closed).
+        """
+        result: list[OpenRequest] = []
+        for path, databases, missing in items:
+            request = self._prepare_saved_one(str(path), list(databases), list(missing))
+            if request is None:
+                _close_prepared(result)
+                return None
+            result.append(request)
+        return result
+
+    def _prepare_saved_one(
+        self, path: str, databases: DatabaseList, missing: list[str]
+    ) -> OpenRequest | None:
+        try:
+            recording = self._read_with_progress(path)
+        except BlfReadCancelled:
+            return None
+        except BlfReadError as exc:
+            logger.warning("Reading '%s' failed: %s", path, exc)
+            return OpenRequest(path, error=exc)
+
+        error = None
+        if databases and not missing:
+            try:
+                loader = self._build(recording, databases)
+            except (DbcLoadError, NoFramesMatchedError) as exc:
+                error = str(exc)
+            else:
+                self._remember(path, databases)
+                return OpenRequest(path, loader=loader)
+        elif not databases and not missing:
+            # Nothing saved for it (e.g. a located file that replaced an
+            # MDF entry): the ordinary pre-fill applies.
+            databases, missing = self._prefill(path, [], None)
+        answer = self._dialog_loop(recording, databases, missing, error, False)
+        return None if answer is None else answer[0]
+
     # ------------------------------------------------------------------
     # One recording
     # ------------------------------------------------------------------

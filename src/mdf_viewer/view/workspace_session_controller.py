@@ -36,7 +36,10 @@ if TYPE_CHECKING:
 # Duplicated from main_window.py's own module-level constants (not imported
 # from there — main_window.py imports this module, so the reverse import
 # would be circular). Keep the two literal strings in sync if either changes.
-_MDF_FILE_FILTER = "MDF Files (*.mf4 *.mdf *.dat);;All Files (*)"
+_MEASUREMENT_FILE_FILTER = (
+    "Measurement Files (*.mf4 *.mdf *.dat *.blf);;MDF Files (*.mf4 *.mdf *.dat);;"
+    "Bus Recordings (*.blf);;All Files (*)"
+)
 _MVC_FILE_FILTER = "MDF Viewer Config (*.mvc);;All Files (*)"
 
 
@@ -66,6 +69,7 @@ class WorkspaceSessionController:
         create_non_plot_tab: Callable[[object, str], int],
         tab_specs: Callable[[], list[tuple[str, str, object | None]]],
         create_xaxis_tab: "Callable[[object], int]",
+        prepare_bus_recordings: "Callable[[list], list | None] | None" = None,
     ) -> None:
         self._parent = parent
         self._tab_widget = tab_widget
@@ -92,6 +96,9 @@ class WorkspaceSessionController:
         # resolved-and-loaded axis ActiveSignal, returning its tab-bar index
         # (mirrors _on_new_tab() via MainWindow._on_new_xaxis_tab()).
         self._create_xaxis_tab = create_xaxis_tab
+        # #199 — MainWindow._prepare_saved_bus_recordings: reads and decodes
+        # saved bus recordings (BusOpenFlow.prepare_saved), None on cancel.
+        self._prepare_bus_recordings = prepare_bus_recordings
         # #190 — plugin workspace state; set later by set_plugin_state_hooks()
         # (this object is built before app.py has the plugin loader).
         self._collect_plugin_state: "Callable[[], tuple] | None" = None
@@ -205,6 +212,45 @@ class WorkspaceSessionController:
             QMessageBox.StandardButton.Cancel,
         )
         return reply == QMessageBox.StandardButton.Yes
+
+    def prepare_bus_recordings(
+        self, measurement_configs: list, config_path: Path
+    ) -> "dict[int, object | None] | None":
+        """Read and decode every bus recording in *measurement_configs* with
+        its saved DBC list (#199, REQ-FILE-062), before the workspace is
+        touched.
+
+        Returns `restore_measurements()`'s *prepared* map: position →
+        loader, or None for a recording that could not be read. Returns
+        None when the user cancelled a database dialog. Saved DBC paths
+        are resolved like measurement paths (REQ-FILE-063); one that can't
+        be found is named in the dialog. A recording that doesn't exist is
+        left out, so it fails at restore like any missing measurement.
+        """
+        from mdf_viewer.config_manager import ConfigManager
+        from mdf_viewer.view.bus_open_flow import is_blf
+
+        indices = [
+            i for i, mc in enumerate(measurement_configs)
+            if is_blf(mc.path) and Path(mc.path).is_file()
+        ]
+        if not indices or self._prepare_bus_recordings is None:
+            return {}
+        items = []
+        for i in indices:
+            present: list[tuple[str, int | None]] = []
+            missing: list[str] = []
+            for db in measurement_configs[i].databases:
+                found = ConfigManager.resolve_measurement_path(db.path, config_path)
+                if found is None:
+                    missing.append(db.path)
+                else:
+                    present.append((str(found), db.channel))
+            items.append((measurement_configs[i].path, present, missing))
+        requests = self._prepare_bus_recordings(items)
+        if requests is None:
+            return None
+        return {i: request.loader for i, request in zip(indices, requests)}
 
     def reset_to_single_tab(self) -> None:
         """Tear down every tab but one, before a full session restore
@@ -639,7 +685,7 @@ class WorkspaceSessionController:
                         self._parent,
                         f"Locate Measurement File for '{path.name}'",
                         "",
-                        _MDF_FILE_FILTER,
+                        _MEASUREMENT_FILE_FILTER,
                     )
                     if not mdf_path_str:
                         return None
@@ -658,13 +704,20 @@ class WorkspaceSessionController:
                     return None
                 resolved_measurement_configs = resolved_configs
 
+            # Bus recordings are read and decoded before anything changes,
+            # so cancelling their dialog leaves the workspace intact
+            # (REQ-FILE-062).
+            prepared = self.prepare_bus_recordings(resolved_measurement_configs, path)
+            if prepared is None:
+                return None
+
             with busy_cursor(
                 "Loading session…", show_status=self._show_status, clear_status=self._clear_status,
             ):
                 self.reset_to_single_tab()
                 return controller.restore_measurements(
                     resolved_measurement_configs, cfg.primary_measurement_index,
-                    cfg.measurements_synchronized,
+                    cfg.measurements_synchronized, prepared=prepared,
                 )
 
         def finalize(p: Path) -> None:

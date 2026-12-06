@@ -6445,3 +6445,159 @@ def test_recent_blf_goes_through_the_bus_flow(wired: MainWindow, mock_controller
     with patch.object(wired, "_run_bus_flow", return_value=None) as flow:
         wired._on_open_recent(blf)
     flow.assert_called_once_with([blf])
+
+
+# -- bus recordings: Replace and session restore (#199 M7) -------------------------------
+
+
+def _blf_measurement(path: str, databases) -> MagicMock:
+    from pathlib import Path
+    m = MagicMock(label="M1")
+    m.loader.path = Path(path)
+    m.loader.databases = databases
+    return m
+
+
+@pytest.mark.requirement("REQ-FILE-109")
+@pytest.mark.requirement("REQ-BUS-140")
+def test_replacing_with_a_blf_runs_the_flow_with_the_current_databases(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+    blf = str(tmp_path / "drive.blf")
+    m1 = _blf_measurement(blf, [("/d/body.dbc", 1)])
+    request = OpenRequest(blf, loader=MagicMock())
+    mock_controller.measurement_has_signals.return_value = False
+    mock_controller.replace_single_measurement.return_value = LoadResult(
+        succeeded=[m1], notices=["drive.blf: The file is damaged."])
+    with patch("mdf_viewer.view.main_window.QFileDialog.getOpenFileName", return_value=(blf, "")), \
+         patch.object(wired, "_run_bus_flow", return_value=[request]) as flow, \
+         patch.object(wired, "show_status") as status:
+        wired._replace_single_measurement(m1)
+    flow.assert_called_once_with([blf], current={blf: [("/d/body.dbc", 1)]})
+    mock_controller.replace_single_measurement.assert_called_once_with(m1, request)
+    status.assert_any_call("drive.blf: The file is damaged.", 10000)
+
+
+@pytest.mark.requirement("REQ-FILE-109")
+def test_replacing_an_mdf_with_a_blf_has_no_current_databases(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    blf = str(tmp_path / "drive.blf")
+    m1 = MagicMock(label="M1")
+    m1.loader = MagicMock(spec=["path"])  # an MdfLoader has no databases
+    with patch("mdf_viewer.view.main_window.QFileDialog.getOpenFileName", return_value=(blf, "")), \
+         patch.object(wired, "_run_bus_flow", return_value=None) as flow:
+        wired._replace_single_measurement(m1)
+    flow.assert_called_once_with([blf], current=None)
+
+
+@pytest.mark.requirement("REQ-FILE-109")
+def test_cancelling_the_flow_leaves_the_replaced_measurement_unchanged(
+    wired: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    blf = str(tmp_path / "drive.blf")
+    with patch("mdf_viewer.view.main_window.QFileDialog.getOpenFileName", return_value=(blf, "")), \
+         patch.object(wired, "_run_bus_flow", return_value=None):
+        wired._replace_single_measurement(_blf_measurement(blf, []))
+    mock_controller.replace_single_measurement.assert_not_called()
+    mock_controller.snapshot_measurement_signals.assert_not_called()
+
+
+def test_replace_filter_offers_bus_recordings() -> None:
+    from mdf_viewer.view import workspace_session_controller
+    from mdf_viewer.view.main_window import _MEASUREMENT_FILE_FILTER
+    assert "*.blf" in _MEASUREMENT_FILE_FILTER.split(";;")[0]
+    assert workspace_session_controller._MEASUREMENT_FILE_FILTER == _MEASUREMENT_FILE_FILTER
+
+
+def test_replace_is_refused_while_a_bus_flow_runs(wired: MainWindow) -> None:
+    wired._bus_flow = MagicMock()
+    with patch("mdf_viewer.view.main_window.QFileDialog.getOpenFileName") as dlg:
+        wired._replace_single_measurement(MagicMock())
+    wired._bus_flow = None
+    dlg.assert_not_called()
+
+
+def _bus_session(tmp_path, databases):
+    from mdf_viewer.model.viewer_config import MeasurementConfig
+    from tests.view.bus_fixtures import recording
+    blf = recording(tmp_path / "drive.blf")
+    mvc = tmp_path / "session.mvc"
+    mvc.touch()
+    config = _minimal_config(measurements=(
+        MeasurementConfig(path=str(blf), label="M1", offset_s=0.0, databases=databases),
+    ))
+    return blf, mvc, config
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_load_config_prepares_bus_recordings_with_resolved_saved_databases(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+    from mdf_viewer.model.viewer_config import DatabaseConfig
+    from tests.view.bus_fixtures import body_dbc
+    body = body_dbc(tmp_path / "body.dbc")
+    blf, mvc, config = _bus_session(tmp_path, (
+        DatabaseConfig(path="body.dbc", channel=1),          # relative to the .mvc
+        DatabaseConfig(path="gone.dbc", channel=None),
+    ))
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.active_signals = []
+    loader = MagicMock()
+    mock_controller.restore_measurements.return_value = [MagicMock()]
+    with patch("mdf_viewer.config_manager.ConfigManager.load", return_value=config), \
+         patch.object(window, "_prepare_saved_bus_recordings",
+                      return_value=[OpenRequest(str(blf), loader=loader)]) as prepare, \
+         patch.object(window._session, "build_tab_skeletons", return_value=[]), \
+         patch.object(window._session, "resolve_config_signals_for_tabs", return_value=({}, [])):
+        window._load_config(mvc)
+    prepare.assert_called_once_with([(str(blf), [(str(body.resolve()), 1)], ["gone.dbc"])])
+    assert mock_controller.restore_measurements.call_args.kwargs["prepared"] == {0: loader}
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_cancelling_a_restored_recordings_dialog_aborts_untouched(
+    window: MainWindow, mock_controller: MagicMock, tmp_path
+) -> None:
+    blf, mvc, config = _bus_session(tmp_path, ())
+    window._controller = mock_controller
+    window._settings = MagicMock()
+    mock_controller.active_signals = []
+    with patch("mdf_viewer.config_manager.ConfigManager.load", return_value=config), \
+         patch.object(window, "_prepare_saved_bus_recordings", return_value=None), \
+         patch.object(window._session, "reset_to_single_tab") as reset:
+        window._load_config(mvc)
+    reset.assert_not_called()
+    mock_controller.restore_measurements.assert_not_called()
+    mock_controller.restore_config.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_restored_recording_with_a_decoding_list_opens_with_no_dialog(
+    window: MainWindow, tmp_path
+) -> None:
+    """The real flow, end to end: the saved list decodes, so no dialog."""
+    from mdf_viewer.model.viewer_config import DatabaseConfig, MeasurementConfig
+    from tests.view.bus_fixtures import body_dbc
+    body_dbc(tmp_path / "body.dbc")
+    blf, mvc, _ = _bus_session(tmp_path, ())
+    configs = [MeasurementConfig(path=str(blf), label="M1", offset_s=0.0,
+                                 databases=(DatabaseConfig(path="body.dbc", channel=1),))]
+    window._settings = None
+    with patch("mdf_viewer.view.bus_database_dialog.BusDatabaseDialog.exec") as dialog:
+        prepared = window._session.prepare_bus_recordings(configs, mvc)
+    dialog.assert_not_called()
+    assert [g.name for g in prepared[0].channel_tree()] == ["CAN1 · Body"]
+    assert window._bus_flow is None
+    prepared[0].close()
+
+
+def test_missing_recording_is_left_to_fail_at_restore(window: MainWindow, tmp_path) -> None:
+    from mdf_viewer.model.viewer_config import MeasurementConfig
+    configs = [MeasurementConfig(path=str(tmp_path / "gone.blf"), label="M1", offset_s=0.0)]
+    with patch.object(window, "_prepare_saved_bus_recordings") as prepare:
+        assert window._session.prepare_bus_recordings(configs, tmp_path / "s.mvc") == {}
+    prepare.assert_not_called()

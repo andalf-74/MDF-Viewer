@@ -256,7 +256,10 @@ class _PluginOverviewDialog(QDialog):
             self.checkboxes[pkg.folder_name] = checkbox
 
 
-_MDF_FILE_FILTER = "MDF Files (*.mf4 *.mdf *.dat);;All Files (*)"
+_MEASUREMENT_FILE_FILTER = (
+    "Measurement Files (*.mf4 *.mdf *.dat *.blf);;MDF Files (*.mf4 *.mdf *.dat);;"
+    "Bus Recordings (*.blf);;All Files (*)"
+)
 _ALL_FILE_FILTER = (
     "All Supported Files (*.mf4 *.mdf *.dat *.blf *.dbc *.mvc);;"
     "MDF Files (*.mf4 *.mdf *.dat);;Bus Recordings (*.blf);;"
@@ -391,6 +394,8 @@ class MainWindow(QMainWindow):
             tab_specs=lambda: self._capture_tab_specs(),
             # #86 — X-Axis Signal tabs.
             create_xaxis_tab=lambda axis_signal: self._on_new_xaxis_tab(axis_signal),
+            # #199 — bus recordings in a restored session.
+            prepare_bus_recordings=lambda items: self._prepare_saved_bus_recordings(items),
         )
 
     # ------------------------------------------------------------------
@@ -2262,11 +2267,21 @@ class MainWindow(QMainWindow):
 
     def _run_bus_flow(self, paths, **kwargs):
         """Prepare *paths* through a BusOpenFlow; None if the user cancelled."""
+        return self._with_bus_flow(lambda flow: flow.prepare(paths, **kwargs))
+
+    def _prepare_saved_bus_recordings(self, items):
+        """BusOpenFlow.prepare_saved() for a session restore (REQ-FILE-062);
+        handed to WorkspaceSessionController."""
+        return self._with_bus_flow(lambda flow: flow.prepare_saved(items))
+
+    def _with_bus_flow(self, action):
+        """Run *action* with a fresh BusOpenFlow, which blocks other opens
+        and is cancelled by closing the window while it runs."""
         from mdf_viewer.view.bus_open_flow import BusOpenFlow
 
         self._bus_flow = BusOpenFlow(self._settings, self)
         try:
-            return self._bus_flow.prepare(paths, **kwargs)
+            return action(self._bus_flow)
         finally:
             self._bus_flow = None
 
@@ -2601,13 +2616,28 @@ class MainWindow(QMainWindow):
         Entry point for both the File ▸ Replace Measurement submenu and the
         Measurement Info Box's "Replace…" button.
         """
-        if self._controller is None:
+        if self._controller is None or self._refuse_while_bus_flow():
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Replace Measurement", "", _MDF_FILE_FILTER
+            self, "Replace Measurement", "", _MEASUREMENT_FILE_FILTER
         )
         if not path:
             return
+
+        from mdf_viewer.view.bus_open_flow import is_blf
+
+        request = path
+        if is_blf(path):
+            # REQ-FILE-109: the bus flow runs before anything changes.
+            # Replacing a BLF with itself pre-fills the databases it is
+            # decoded with now (REQ-BUS-140).
+            databases = getattr(measurement.loader, "databases", None)
+            current = {str(measurement.loader.path): databases} if databases else None
+            requests = self._run_bus_flow([path], current=current)
+            if not requests:
+                self.show_status("Replace cancelled.", log=False)
+                return
+            request = requests[0]
 
         snapshots = self._collect_measurement_snapshots_if_keeping(measurement)
 
@@ -2615,12 +2645,14 @@ class MainWindow(QMainWindow):
             f"Loading {Path(path).name}…", show_status=self.show_status,
             clear_status=lambda: self.statusBar().clearMessage(),
         ):
-            result = self._controller.replace_single_measurement(measurement, path)
+            result = self._controller.replace_single_measurement(measurement, request)
 
         if result.failed:
             lines = "\n".join(f"{Path(p).name}: {err}" for p, err in result.failed)
             QMessageBox.critical(self, "Load Error", lines)
             return
+        for notice in result.notices:
+            self.show_status(notice, 10000)
 
         if snapshots:
             self._restore_snapshots(snapshots)

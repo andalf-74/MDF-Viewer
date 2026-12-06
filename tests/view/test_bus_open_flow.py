@@ -263,3 +263,81 @@ def test_applied_list_matching_nothing_falls_back_to_a_dialog(qtbot, files, tmp_
     a, b = flow.prepare([files["blf"], gear_only])
     assert len(flow.asked) == 2 and "decode none" in flow.asked[1]["error"]
     assert b.loader.databases == [(files["gear"], None)]
+
+
+# -- saved sessions (M7) ------------------------------------------------------------------
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_saved_list_that_decodes_opens_with_no_dialog(qtbot, files, settings):
+    flow = _flow(qtbot, [], settings)
+    [req] = flow.prepare_saved([(files["blf"], [(files["body"], 1)], [])])
+    assert flow.asked == []
+    assert req.loader.databases == [(files["body"], 1)]
+    assert settings.bus_databases_for(files["blf"]) == [(files["body"], 1)]
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_missing_saved_dbc_shows_dialog_naming_it(qtbot, files, settings):
+    flow = _flow(qtbot, [[(files["body"], None)]], settings)
+    [req] = flow.prepare_saved([(files["blf"], [(files["body"], 1)], ["gone/gear.dbc"])])
+    assert flow.asked[0]["databases"] == [(files["body"], 1)]
+    assert flow.asked[0]["missing"] == ["gone/gear.dbc"]
+    assert req.loader.databases == [(files["body"], None)]
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+@pytest.mark.requirement("REQ-BUS-115")
+def test_saved_list_that_decodes_nothing_shows_dialog_with_error(qtbot, files):
+    flow = _flow(qtbot, [[(files["body"], None)]])
+    [req] = flow.prepare_saved([(files["blf"], [(files["unrelated"], None)], [])])
+    assert "decode none" in flow.asked[0]["error"]
+    assert flow.asked[0]["databases"] == [(files["unrelated"], None)]
+    assert req.loader is not None
+
+
+def test_recording_with_no_saved_list_uses_the_ordinary_prefill(qtbot, files, settings):
+    settings.remember_bus_databases(files["blf"], [(files["gear"], 2)])
+    flow = _flow(qtbot, [[(files["gear"], 2)]], settings)
+    flow.prepare_saved([(files["blf"], [], [])])
+    assert flow.asked[0]["databases"] == [(files["gear"], 2)]
+    assert flow.asked[0]["offer_use_for_all"] is False
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_cancelling_a_saved_recording_closes_the_ones_already_built(qtbot, files):
+    flow = _flow(qtbot, [None])
+    closed = []
+    original = BusOpenFlow._prepare_saved_one
+
+    def spy(self, path, databases, missing):
+        req = original(self, path, databases, missing)
+        if req is not None and req.loader is not None:
+            loader_close = req.loader.close
+            req.loader.close = lambda: (closed.append(path), loader_close())
+        return req
+
+    flow._prepare_saved_one = spy.__get__(flow)
+    result = flow.prepare_saved([
+        (files["blf"], [(files["body"], None)], []),     # builds, no dialog
+        (files["blf2"], [], ["missing.dbc"]),            # dialog → cancel
+    ])
+    assert result is None
+    assert closed == [files["blf"]]
+
+
+def test_unreadable_saved_recording_becomes_an_error_request(qtbot, files):
+    def read(path, **_):
+        raise BlfReadError("broken")
+
+    flow = _flow(qtbot, [], read=read)
+    [req] = flow.prepare_saved([(files["blf"], [(files["body"], None)], [])])
+    assert req.loader is None and isinstance(req.error, BlfReadError)
+
+
+def test_read_cancel_during_saved_recording_cancels(qtbot, files):
+    def read(path, **_):
+        raise BlfReadCancelled(path)
+
+    flow = _flow(qtbot, [], read=read)
+    assert flow.prepare_saved([(files["blf"], [(files["body"], None)], [])]) is None
