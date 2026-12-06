@@ -49,4 +49,4 @@ Some failures only exist in the PyInstaller bundle (a dynamically imported modul
 $env:MDFV_BLF_BENCH = "1"; pytest tests/model/test_blf_benchmark.py -s
 ```
 
-**Latest release — v2.3.6:** https://github.com/andalf-74/MDF-Viewer/releases/tag/v2.3.6 — ships `MDF-Viewer-2.3.6-Setup.exe` (installer) and `MDF-Viewer-2.3.6-Windows.zip` (portable).
+**Latest release — v2.3.7:** https://github.com/andalf-74/MDF-Viewer/releases/tag/v2.3.7 — ships `MDF-Viewer-2.3.7-Setup.exe` (installer) and `MDF-Viewer-2.3.7-Windows.zip` (portable).
