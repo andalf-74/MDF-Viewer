@@ -5,7 +5,7 @@
 | File | Purpose |
 |------|---------|
 | `installer/mdf_viewer.spec` | PyInstaller spec — one-folder Windows bundle |
-| `installer/mdf_viewer.iss` | Inno Setup 6 script — per-user installer with optional file associations |
+| `installer/mdf_viewer.iss` | Inno Setup 6 script — per-user installer with optional file associations (`.mf4`, `.mdf`, `.dat`, `.blf`, `.mvc`) |
 
 `dist/` is in `.gitignore`; build artifacts are never committed.
 
@@ -32,6 +32,21 @@ The separate [`mdf-viewer-plugin-sdk`](https://github.com/andalf-74/mdf-viewer-p
 2. `Copy-Item -Recurse -Force plugins\update_checker dist\MDF-Viewer\plugins\update_checker` → ships the Update Checker plugin (#76), the first plugin required in the real build (every other plugin under `plugins/` is dev-mode-only and must **not** be copied here). PyInstaller's own `Analysis`/`COLLECT` pipeline cannot place it correctly — see `installer/mdf_viewer.spec`'s comment above `coll = COLLECT(...)` for why — so this manual copy step exists specifically to land it at `dist\MDF-Viewer\plugins\`, a sibling of `MDF-Viewer.exe`, matching `plugin_api/loader.py`'s frozen-mode default lookup. **Must run before steps 3 and 4** — both already copy the whole `dist\MDF-Viewer\` tree, so this is the only step that needs to know the plugin exists.
 3. `"C:/Program Files (x86)/Inno Setup 6/ISCC.exe" installer/mdf_viewer.iss` → produces `installer/dist/MDF-Viewer-X.Y-Setup.exe`
 4. `Compress-Archive -Path dist\MDF-Viewer -DestinationPath dist\MDF-Viewer-X.Y-Windows.zip -Force` → portable zip
-5. Upload both to the GitHub release: `gh release upload vX.Y installer/dist/MDF-Viewer-X.Y-Setup.exe dist/MDF-Viewer-X.Y-Windows.zip`
+5. **Smoke-test the frozen build before uploading** (see "Frozen-build smoke test" below).
+6. Upload both to the GitHub release: `gh release upload vX.Y installer/dist/MDF-Viewer-X.Y-Setup.exe dist/MDF-Viewer-X.Y-Windows.zip`
+
+## Frozen-build smoke test
+
+Some failures only exist in the PyInstaller bundle (a dynamically imported module or a package's metadata that PyInstaller didn't collect), so the unit tests can't catch them. Run `dist\MDF-Viewer\MDF-Viewer.exe` itself and check:
+
+1. **MDF:** open `data\example.mf4` and plot a signal.
+2. **BLF bus recording (#199, #205):** open the example `.blf` from `data\blf_example\` (gitignored, local only) and add its `.dbc` in the database dialog. The preview must show a decode share, not a "can't read" or "DBC support is not available" error — the latter means canmatrix or attrs' metadata is missing from the bundle (see `installer/mdf_viewer.spec`). Confirm, then plot `EngSpeed`.
+3. **Installer:** the `.blf` association option is shown **unchecked** (REQ-BUS-150). When ticked, double-clicking a `.blf` opens it in MDF-Viewer through the database dialog.
+
+**BLF performance (REQ-NFR-060/061)** is verified by measurement on the build machine, not on CI. Run the opt-in benchmark against the example recording and check it passes (≤ 15 s per 100 MB read, ≤ 32 bytes per frame in memory):
+
+```powershell
+$env:MDFV_BLF_BENCH = "1"; pytest tests/model/test_blf_benchmark.py -s
+```
 
 **Latest release — v2.3.6:** https://github.com/andalf-74/MDF-Viewer/releases/tag/v2.3.6 — ships `MDF-Viewer-2.3.6-Setup.exe` (installer) and `MDF-Viewer-2.3.6-Windows.zip` (portable).

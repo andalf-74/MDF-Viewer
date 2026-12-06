@@ -24,6 +24,8 @@ All notable changes to MDF-Viewer are documented in this file.
   Open, recent files, drag-and-drop, the command line, Replace… and saved
   workspaces, which reopen with their DBC files and no dialog. Reading
   shows progress and can be cancelled.
+- Installer: an optional "Associate .blf bus recordings" file
+  association, unchecked by default (#205).
 - Measurement Info: the "MDF version" row is now "Format", and shows
   "BLF (…)" for a bus recording.
 

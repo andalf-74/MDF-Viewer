@@ -35,6 +35,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "fileassoc_mf4"; Description: "Associate &.mf4 files with {#AppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
 Name: "fileassoc_mdf"; Description: "Associate .&mdf files with {#AppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
 Name: "fileassoc_dat"; Description: "Associate .&dat files with {#AppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
+Name: "fileassoc_blf"; Description: "Associate .&blf bus recordings with {#AppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
 Name: "fileassoc_mvc"; Description: "Associate .m&vc viewer configuration files with {#AppName}"; GroupDescription: "File associations (optional):"
 
 [Files]
@@ -61,6 +62,11 @@ Root: HKCU; Subkey: "Software\Classes\.dat"; ValueType: string; ValueName: ""; V
 Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.datfile"; ValueType: string; ValueName: ""; ValueData: "MDF Measurement File"; Flags: uninsdeletekey; Tasks: fileassoc_dat
 Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.datfile\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"; Tasks: fileassoc_dat
 Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.datfile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: fileassoc_dat
+; .blf association
+Root: HKCU; Subkey: "Software\Classes\.blf"; ValueType: string; ValueName: ""; ValueData: "MDF-Viewer.blffile"; Flags: uninsdeletevalue; Tasks: fileassoc_blf
+Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.blffile"; ValueType: string; ValueName: ""; ValueData: "BLF Bus Recording"; Flags: uninsdeletekey; Tasks: fileassoc_blf
+Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.blffile\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"; Tasks: fileassoc_blf
+Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.blffile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: fileassoc_blf
 ; .mvc association
 Root: HKCU; Subkey: "Software\Classes\.mvc"; ValueType: string; ValueName: ""; ValueData: "MDF-Viewer.mvcfile"; Flags: uninsdeletevalue; Tasks: fileassoc_mvc
 Root: HKCU; Subkey: "Software\Classes\MDF-Viewer.mvcfile"; ValueType: string; ValueName: ""; ValueData: "MDF-Viewer Configuration"; Flags: uninsdeletekey; Tasks: fileassoc_mvc
@@ -82,7 +88,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    if WizardIsTaskSelected('fileassoc_mf4') or WizardIsTaskSelected('fileassoc_mdf') or WizardIsTaskSelected('fileassoc_dat') or WizardIsTaskSelected('fileassoc_mvc') then
+    if WizardIsTaskSelected('fileassoc_mf4') or WizardIsTaskSelected('fileassoc_mdf') or WizardIsTaskSelected('fileassoc_dat') or WizardIsTaskSelected('fileassoc_blf') or WizardIsTaskSelected('fileassoc_mvc') then
       SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
   end;
 end;

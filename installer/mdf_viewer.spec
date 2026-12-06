@@ -7,13 +7,25 @@
 # Output: dist/MDF-Viewer/MDF-Viewer.exe  (one-folder bundle)
 
 import os
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 # All source paths are relative to the project root, one level up from installer/.
 ROOT = os.path.dirname(SPECPATH)
 
 # Collect asammdf's data files, binaries, and hidden imports in one shot.
 asammdf_datas, asammdf_binaries, asammdf_hiddenimports = collect_all("asammdf")
+
+# canmatrix parses DBC files for BLF bus recordings (#199, #205).
+# - canmatrix.formats imports its format parsers via importlib, which
+#   PyInstaller can't follow; collect them explicitly (tests/cli excluded).
+# - canmatrix.canmatrix calls importlib.metadata.version("attrs") at import
+#   time; without attrs' dist-info in the bundle that raises
+#   PackageNotFoundError and every DBC open fails, only in the frozen build.
+canmatrix_hiddenimports = collect_submodules(
+    "canmatrix",
+    filter=lambda name: not name.startswith(("canmatrix.tests", "canmatrix.cli")),
+)
+canmatrix_metadata = [*copy_metadata("attrs"), *copy_metadata("canmatrix")]
 
 a = Analysis(
     [os.path.join(ROOT, "src/mdf_viewer/__main__.py")],
@@ -25,8 +37,9 @@ a = Analysis(
         # resolves correctly at runtime (mirrors the src-layout structure).
         (os.path.join(ROOT, "src/mdf_viewer/resources"), "mdf_viewer/resources"),
         *asammdf_datas,
+        *canmatrix_metadata,
     ],
-    hiddenimports=[*asammdf_hiddenimports, "certifi_win32"],
+    hiddenimports=[*asammdf_hiddenimports, *canmatrix_hiddenimports, "certifi_win32"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[os.path.join(SPECPATH, "rthook_certifi_win32.py")],
