@@ -37,3 +37,15 @@ class BlfReadCancelled(Exception):
     Deliberately *not* an MdfLoadError: a cancel is not a failure and must
     never be reported in a load-error dialog.
     """
+
+
+class DbcLoadError(Exception):
+    """Raised when a DBC database file cannot be read or parsed (#199, REQ-BUS-113).
+
+    Not an MdfLoadError: it is reported in the database dialog, which stays
+    open so the user can correct the list, not as a failed measurement.
+    """
+
+
+class NoFramesMatchedError(Exception):
+    """Raised when the chosen databases decode none of a recording's frames (#199, REQ-BUS-115)."""

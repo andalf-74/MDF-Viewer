@@ -14,6 +14,7 @@ dependencies = [
     "PyQt6>=6.6",
     "pyqtgraph>=0.13",
     "asammdf>=7.4",
+    "canmatrix>=1.0",  # DBC parsing for BLF bus recordings (#199); also an asammdf dependency
     "numpy>=1.24",
     "cryptography>=41",
     "python-certifi-win32>=1.0; sys_platform == 'win32'",
