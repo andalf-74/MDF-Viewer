@@ -238,6 +238,7 @@ def _dm1_dbc(tmp_path: Path) -> Path:
 @pytest.mark.requirement("REQ-BUS-160")
 @pytest.mark.requirement("REQ-BUS-163")
 @pytest.mark.requirement("REQ-BUS-173")
+@pytest.mark.requirement("REQ-BUS-095")
 def test_reassembled_messages_are_decoded_with_single_frames(tmp_path: Path):
     from tests.model.blf_writer import bam_transfer, frames_to_objects
 
@@ -251,6 +252,9 @@ def test_reassembled_messages_are_decoded_with_single_frames(tmp_path: Path):
     data, _meta = _load(loader, "CAN1 · DM1 · SA 0x21", "Lamp")
     assert list(data.samples) == [3.0, 5.0]
     assert list(data.timestamps) == pytest.approx([1.0, 2.15])
+    # The single frame is too short for Slot2: an invalid sample, not a missing one.
+    slot2, meta = _load(loader, "CAN1 · DM1 · SA 0x21", "Slot2")
+    assert np.isnan(slot2.samples[0]) and slot2.samples[1] == 42.0
     extra = loader.measurement_info().extra
     assert extra["J1939 transfers"] == "1 reassembled, 1 incomplete"
     assert extra["Unmatched CAN frames"] == "0 (0 distinct IDs)"

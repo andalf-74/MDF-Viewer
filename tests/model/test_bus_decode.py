@@ -103,6 +103,47 @@ def test_signal_beyond_every_payload_decodes_to_nothing():
     assert len(t) == len(v) == 0
 
 
+@pytest.mark.requirement("REQ-BUS-095")
+def test_j1939_frames_too_short_for_the_signal_give_an_invalid_sample():
+    payloads = np.array([[1, 2, 3, 4], [5, 6, 0, 0], [7, 8, 0xFF, 10]], np.uint8)
+    lengths = np.array([4, 2, 4], np.uint8)
+    ts = np.array([0.0, 1.0, 2.0])
+    t, v, invalid = decode_signal(ts, payloads, lengths, _sig(start_bit=16, length=8), j1939=True)
+    np.testing.assert_array_equal(t, [0.0, 1.0, 2.0])
+    assert v[0] == 3.0 and np.isnan(v[1]) and np.isnan(v[2])
+    assert invalid == 2  # one too short, one J1939 "not available"
+
+
+@pytest.mark.requirement("REQ-BUS-095")
+def test_j1939_signal_beyond_every_payload_is_all_invalid():
+    payloads = np.zeros((3, 2), np.uint8)
+    t, v, invalid = decode_signal(np.arange(3.0), payloads, np.full(3, 2, np.uint8),
+                                  _sig(start_bit=24), j1939=True)
+    np.testing.assert_array_equal(t, [0.0, 1.0, 2.0])
+    assert np.isnan(v).all() and invalid == 3
+
+
+@pytest.mark.requirement("REQ-BUS-095")
+def test_j1939_float_signal_too_short_is_invalid():
+    signal = _sig(start_bit=0, length=32, is_float=True)
+    payloads = np.zeros((2, 4), np.uint8)
+    payloads[0] = np.frombuffer(np.float32(1.5).tobytes(), np.uint8)
+    t, v, invalid = decode_signal(np.arange(2.0), payloads, np.array([4, 2], np.uint8), signal,
+                                  j1939=True)
+    assert v[0] == 1.5 and np.isnan(v[1]) and invalid == 1 and len(t) == 2
+
+
+@pytest.mark.requirement("REQ-BUS-095")
+def test_j1939_multiplexer_too_short_still_selects_nothing():
+    mux = _sig(name="Sel", start_bit=16, length=8, is_multiplexer=True)
+    signal = _sig(name="B", start_bit=0, multiplexer="Sel", mux_ranges=((1, 1),))
+    payloads = np.array([[10, 0, 1], [11, 0, 0]], np.uint8)
+    t, v, _ = decode_signal(np.arange(2.0), payloads, np.array([3, 2], np.uint8), signal,
+                            j1939=True, multiplexer=mux)
+    np.testing.assert_array_equal(t, [0.0])
+    np.testing.assert_array_equal(v, [10.0])
+
+
 def test_unaligned_signal_spanning_nine_bytes():
     signal = _sig(start_bit=4, length=64)
     payload = np.zeros((1, 9), np.uint8)

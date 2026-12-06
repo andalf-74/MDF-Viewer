@@ -71,18 +71,31 @@ def merged_frames(
     return ts[order], payloads[order], lengths[order]
 
 
-def raw_values(payloads: np.ndarray, lengths: np.ndarray, signal: BusSignal) -> tuple[np.ndarray, np.ndarray]:
+def raw_values(
+    payloads: np.ndarray, lengths: np.ndarray, signal: BusSignal, *, pad: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
     """Unsigned raw values of *signal*, and the mask of frames long enough to hold it.
 
-    A frame whose payload doesn't reach the signal's last byte gives no
-    sample (REQ-BUS-089). Returns (raw values for the kept rows, keep mask).
+    Returns (raw values, keep mask). By default a frame whose payload doesn't
+    reach the signal's last byte gives no value (REQ-BUS-089): the raw
+    values cover the kept rows only. With *pad* (J1939, REQ-BUS-095) they
+    cover every row, 0 where the frame is too short, so the caller can mark
+    those rows invalid instead of dropping them.
     """
     first, last = signal_bytes(signal)
     n = len(lengths)
     if payloads.ndim != 2 or payloads.shape[1] <= last:
-        return np.zeros(0, dtype=np.uint64), np.zeros(n, dtype=bool)
+        return np.zeros(n if pad else 0, dtype=np.uint64), np.zeros(n, dtype=bool)
     keep = lengths > last
-    window = payloads[keep, first:last + 1]
+    window = payloads[:, first:last + 1] if pad else payloads[keep, first:last + 1]
+    raw = _window_values(window, signal, first, last)
+    if pad:
+        raw[~keep] = 0
+    return raw, keep
+
+
+def _window_values(window: np.ndarray, signal: BusSignal, first: int, last: int) -> np.ndarray:
+    """Raw values of *signal* from its byte window, one per row."""
     nbytes = last - first + 1
     length = signal.length
     if nbytes <= 8:
@@ -98,13 +111,13 @@ def raw_values(payloads: np.ndarray, lengths: np.ndarray, signal: BusSignal) -> 
         raw >>= np.uint64(shift)
         if length < 64:
             raw &= np.uint64((1 << length) - 1)
-        return raw, keep
+        return raw
     # 9-byte window: Python integers, rare (only unaligned signals of 58+ bits).
     order = "little" if signal.little_endian else "big"
     shift = signal.start_bit % 8 if signal.little_endian else (last + 1) * 8 - (signal.start_bit + length)
     mask = (1 << length) - 1
     values = [(int.from_bytes(bytes(row), order) >> shift) & mask for row in window]
-    return np.array(values, dtype=np.uint64), keep
+    return np.array(values, dtype=np.uint64)
 
 
 def physical_values(raw: np.ndarray, signal: BusSignal, *, j1939: bool) -> tuple[np.ndarray, int]:
@@ -164,6 +177,9 @@ def decode_signal(
     Returns (timestamps, physical values, invalid count). A multiplexed
     signal keeps only frames whose multiplexer value selects it
     (REQ-BUS-071/073); a frame too short for the multiplexer selects nothing.
+    A frame too short for the signal itself gives no sample for a non-J1939
+    message (REQ-BUS-089) and an invalid (NaN) sample for a J1939 one
+    (REQ-BUS-095).
     """
     rows = np.ones(len(lengths), dtype=bool)
     if multiplexer is not None and signal.mux_ranges:
@@ -171,6 +187,16 @@ def decode_signal(
         selected = np.zeros(len(lengths), dtype=bool)
         selected[mux_keep] = mux_selected(mux_raw, signal.mux_ranges)
         rows = selected
-    raw, keep = raw_values(payloads[rows], lengths[rows], signal)
+    raw, keep = raw_values(payloads[rows], lengths[rows], signal, pad=j1939)
     values, invalid = physical_values(raw, signal, j1939=j1939)
-    return timestamps[rows][keep], values, invalid
+    if not j1939:
+        return timestamps[rows][keep], values, invalid
+    # J1939 messages vary their length by design: a row too short for the
+    # signal keeps its timestamp as an invalid sample (REQ-BUS-095).
+    short = ~keep
+    count = int(np.count_nonzero(short))
+    if count:
+        values = values.copy()
+        values[short] = np.nan
+        invalid += count
+    return timestamps[rows], values, invalid
