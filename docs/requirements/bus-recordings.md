@@ -199,7 +199,9 @@ application (`non-functional.md`'s crash-resilience rules apply)
 [REQ-BUS-110]. A BLF file whose header cannot be read is reported through
 the usual load-failure handling (`file-handling.md` REQ-FILE-041) and opens
 nothing [REQ-BUS-111]. A BLF file that becomes unreadable partway through,
-such as a truncated file or a corrupt compressed block, opens with every
+such as a truncated file or a corrupt compressed block, or that is shorter
+than, or holds fewer logged objects than, the size and object count its
+header records, opens with every
 frame read before the damage; a status bar message and the measurement's
 file-level information state that the file is damaged and how many frames
 were read [REQ-BUS-112]. A DBC file that cannot be parsed is reported by

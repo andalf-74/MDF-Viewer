@@ -16,6 +16,9 @@ Error handling (REQ-BUS-110–112):
 - Damage partway through (truncation, a corrupt compressed block, a broken
   object chain) stops the read and returns every frame read before it, with
   `BlfRecording.damage` describing what happened.
+- A file that reads cleanly but is shorter than, or holds fewer objects
+  than, its header records (e.g. cut exactly between two containers) is
+  reported as damaged the same way.
 - `is_cancelled()` returning True raises `BlfReadCancelled`.
 - Anything unexpected is converted into one of the above; nothing else
   escapes.
@@ -121,6 +124,9 @@ class _Reader:
         self._skipped: dict[str, int] = {}
         self._annotations: list[str] = []
         self._frames_read = 0
+        self._objects_found = 0  # complete logged objects, containers not counted
+        self._header_file_size = 0
+        self._header_object_count = 0
 
     # -- top level -----------------------------------------------------------
 
@@ -131,6 +137,8 @@ class _Reader:
             start_time, application, header_size = self._read_file_header(f)
             f.seek(header_size)
             damage = self._read_objects(f, file_size)
+        if damage is None:
+            damage = self._check_against_header(file_size)
         return BlfRecording(
             path=str(self._path),
             start_time=start_time,
@@ -159,7 +167,33 @@ class _Reader:
             application = f"application id {app_id}, version {version}"
         else:
             application = f"{name} {version}" if (major or minor or build) else name
+        self._header_file_size = fields[10]
+        self._header_object_count = fields[12]
         return _systemtime(fields[14:22]), application, header_size
+
+    def _check_against_header(self, file_size: int) -> str | None:
+        """Catch damage the object walk can't see, e.g. a cut exactly between containers.
+
+        The logging tool records the file size and the number of logged
+        objects in the header when it closes the file; 0 means it never
+        finalized the file, so there is nothing to check against. Real
+        Vector files contain a few more objects than the header counts, so
+        only a shortfall is damage.
+        """
+        if self._header_file_size and file_size < self._header_file_size:
+            return self._damage_summary(
+                f"it is shorter than its header records "
+                f"({file_size:,} of {self._header_file_size:,} bytes)"
+            )
+        if self._header_object_count and self._objects_found < self._header_object_count:
+            return self._damage_summary(
+                f"its header records {self._header_object_count:,} objects, "
+                f"but only {self._objects_found:,} were found"
+            )
+        return None
+
+    def _damage_summary(self, what: str) -> str:
+        return f"The file is damaged: {what}. {self._frames_read:,} frames were read."
 
     def _read_objects(self, f, file_size: int) -> str | None:
         """Read top-level objects until EOF; return a damage description or None."""
@@ -254,6 +288,7 @@ class _Reader:
                     family = _OTHER_BUS_FRAMES.get(obj_type)
                     if family is not None:
                         self._skipped[family] = self._skipped.get(family, 0) + 1
+            self._objects_found += 1
             pos += obj_size
 
         if can_pos or fd_pos or fd64_pos:

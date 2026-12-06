@@ -74,11 +74,14 @@ def raw_object(obj_type: int, body: bytes = b"\0" * 16, *, header_version: int =
 def write_blf(path: Path, objects: list[bytes], *, container_size: int = 4096,
               compress: bool = True, start=(2026, 11, 25, 12, 21, 23, 882),
               application: tuple[int, int, int, int] = (2, 17, 0, 0),
-              header_size: int = 144) -> Path:
+              header_size: int = 144, object_count: int | None = None,
+              file_size: int | None = None) -> Path:
     """Write *objects* into containers of *container_size* uncompressed bytes.
 
     Objects are concatenated and then cut at fixed sizes, so objects
-    straddle container boundaries exactly as in real files.
+    straddle container boundaries exactly as in real files. The header
+    records the object count and the file size, as Vector's tools do;
+    *object_count* / *file_size* override them (0 = an unfinalized file).
     """
     stream = b"".join(objects)
     containers = []
@@ -91,11 +94,16 @@ def write_blf(path: Path, objects: list[bytes], *, container_size: int = 4096,
     year, month, day, hour, minute, second, ms = start
     systime = (year, month, 2, day, hour, minute, second, ms)
     app_id, major, minor, build = application
+    body = b"".join(containers)
+    if file_size is None:
+        file_size = header_size + len(body)
+    if object_count is None:
+        object_count = len(objects)
     header = _FILE_HEADER.pack(b"LOGG", header_size, app_id, major, minor, build,
-                               4, 7, 0, 0, 0, len(stream), len(objects), 0,
+                               4, 7, 0, 0, file_size, len(stream), object_count, 0,
                                *systime, *systime)
     header += b"\0" * (header_size - len(header))
-    path.write_bytes(header + b"".join(containers))
+    path.write_bytes(header + body)
     return path
 
 

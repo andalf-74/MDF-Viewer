@@ -247,14 +247,78 @@ def test_missing_file_raises_blf_read_error_which_is_an_mdf_load_error(tmp_path:
         read_blf(tmp_path / "missing.blf")
 
 
+def _container_starts(raw: bytes, header_size: int = 144) -> list[int]:
+    """Byte offsets of the top-level containers, walked independently of the reader."""
+    starts, pos = [], header_size
+    while pos + 16 <= len(raw):
+        starts.append(pos)
+        obj_size = int.from_bytes(raw[pos + 8:pos + 12], "little")
+        pos += obj_size + obj_size % 4
+    return starts
+
+
 @pytest.mark.requirement("REQ-BUS-112")
 def test_truncated_file_keeps_frames_read_before_the_damage(tmp_path: Path):
     path = write_blf(tmp_path / "a.blf", _frames(400), container_size=512)
     raw = path.read_bytes()
-    path.write_bytes(raw[: len(raw) * 2 // 3])
+    starts = _container_starts(raw)
+    # Cut partway into a container in the second half, never on a boundary
+    # (where the cut falls must not depend on how well zlib compresses).
+    cut = starts[len(starts) * 2 // 3] + 40
+    path.write_bytes(raw[:cut])
     rec = read_blf(path)
     assert rec.damage is not None
     assert "damaged" in rec.damage
+    assert 0 < rec.store.total_frames() < 400
+
+
+@pytest.mark.requirement("REQ-BUS-112")
+def test_file_cut_exactly_between_containers_is_reported_as_damaged(tmp_path: Path):
+    path = write_blf(tmp_path / "a.blf", _frames(400), container_size=512)
+    raw = path.read_bytes()
+    starts = _container_starts(raw)
+    path.write_bytes(raw[:starts[len(starts) * 2 // 3]])
+    rec = read_blf(path)
+    assert rec.damage is not None
+    assert "damaged" in rec.damage
+    assert "shorter than its header records" in rec.damage
+    assert 0 < rec.store.total_frames() < 400
+    assert f"{rec.store.total_frames():,} frames were read" in rec.damage
+
+
+@pytest.mark.requirement("REQ-BUS-112")
+def test_fewer_objects_than_the_header_records_is_reported_as_damaged(tmp_path: Path):
+    path = write_blf(tmp_path / "a.blf", _frames(400), container_size=512, object_count=450)
+    rec = read_blf(path)
+    assert rec.damage is not None
+    assert "450 objects" in rec.damage
+    assert "only 400 were found" in rec.damage
+    assert rec.store.total_frames() == 400
+
+
+def test_more_objects_than_the_header_records_is_not_damage(tmp_path: Path):
+    # Real Vector files hold a few objects their header doesn't count.
+    path = write_blf(tmp_path / "a.blf", _frames(400), container_size=512, object_count=393)
+    rec = read_blf(path)
+    assert rec.damage is None
+    assert rec.store.total_frames() == 400
+
+
+def test_header_object_count_includes_skipped_and_text_objects(tmp_path: Path):
+    objects = _frames(10) + [raw_object(11), app_text("note")]
+    path = write_blf(tmp_path / "a.blf", objects, container_size=128)
+    rec = read_blf(path)
+    assert rec.damage is None
+
+
+def test_unfinalized_file_with_zero_header_counts_is_not_checked(tmp_path: Path):
+    # A logger that never closed the file leaves size and count at 0.
+    path = write_blf(tmp_path / "a.blf", _frames(400), container_size=512,
+                     object_count=0, file_size=0)
+    raw = path.read_bytes()
+    path.write_bytes(raw[:_container_starts(raw)[3]])
+    rec = read_blf(path)
+    assert rec.damage is None
     assert 0 < rec.store.total_frames() < 400
 
 
