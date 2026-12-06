@@ -19,6 +19,8 @@ from mdf_viewer.json_safe import is_json_safe as _is_json_safe
 logger = logging.getLogger("mdf_viewer.settings")
 
 MAX_RECENT = 4
+# Recordings whose confirmed DBC lists are remembered (#199, REQ-BUS-131).
+MAX_BUS_DATABASE_MEMORY = 50
 
 # Must match plugins/update_checker's Plugin.name exactly — see the
 # migration in Settings._load() (REQ-UPDATE-320). Guarded by a regression
@@ -135,6 +137,10 @@ class Settings:
         self._disabled_plugins: set[str] = set()
         self._keymap: dict[str, dict[str, Any]] = {}
         self._keymap_preset_label: str = "Default"
+        # Bus recordings (#199): confirmed DBC lists per recording, most
+        # recent first, plus the last confirmed list on its own.
+        self._bus_database_memory: list[tuple[str, list[tuple[str, int | None]]]] = []
+        self._last_bus_databases: list[tuple[str, int | None]] = []
         self._load()
 
     # ------------------------------------------------------------------
@@ -151,6 +157,37 @@ class Settings:
     def recent_files(self) -> list[Path]:
         """Return the current recent files list (may include missing paths)."""
         return list(self._recent)
+
+    # -- Bus recording database memory (#199, REQ-BUS-130-133) -------------
+
+    def remember_bus_databases(
+        self, recording: str | os.PathLike, databases: list[tuple[str, int | None]]
+    ) -> None:
+        """Store the confirmed database list for *recording* (REQ-BUS-130):
+        it becomes the most recent entry, the memory keeps the 50 most
+        recent (REQ-BUS-131), and the list is also kept as the last
+        confirmed one (REQ-BUS-132)."""
+        key = _recording_key(recording)
+        entry = [(os.path.abspath(path), channel) for path, channel in databases]
+        self._bus_database_memory = [(key, entry)] + [
+            (k, v) for k, v in self._bus_database_memory if k != key
+        ]
+        del self._bus_database_memory[MAX_BUS_DATABASE_MEMORY:]
+        self._last_bus_databases = list(entry)
+        self._save()
+
+    def bus_databases_for(self, recording: str | os.PathLike) -> list[tuple[str, int | None]] | None:
+        """The database list last confirmed for *recording*, or None."""
+        key = _recording_key(recording)
+        for k, v in self._bus_database_memory:
+            if k == key:
+                return list(v)
+        return None
+
+    @property
+    def last_bus_databases(self) -> list[tuple[str, int | None]]:
+        """The most recently confirmed database list, for any recording (REQ-BUS-034)."""
+        return list(self._last_bus_databases)
 
     @property
     def config_dir(self) -> Path:
@@ -537,6 +574,7 @@ class Settings:
     def _load(self) -> None:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
+            self._load_bus_database_memory(data)
             self._recent = [Path(p) for p in data.get("recent_files", [])]
             self._cursor_persistent = bool(data.get("cursor_persistent", True))
             self._cursor_mode = str(data.get("cursor_mode", "1/2"))
@@ -645,6 +683,23 @@ class Settings:
             self._keymap = {}
             self._keymap_preset_label = "Default"
 
+    def _load_bus_database_memory(self, data: dict) -> None:
+        """Read the bus database memory in its own guard (REQ-BUS-133): a
+        malformed memory resets only itself, never the other settings, and
+        never prevents startup."""
+        try:
+            memory = []
+            for item in data.get("bus_database_memory", []):
+                key = item["recording"]
+                if not isinstance(key, str):
+                    raise TypeError("recording must be a str")
+                memory.append((key, _database_list(item["databases"])))
+            self._bus_database_memory = memory[:MAX_BUS_DATABASE_MEMORY]
+            self._last_bus_databases = _database_list(data.get("last_bus_databases", []))
+        except Exception:  # noqa: BLE001 — any malformed shape resets the memory
+            self._bus_database_memory = []
+            self._last_bus_databases = []
+
     @staticmethod
     def _load_color(
         data: dict, key: str, default: tuple[int, int, int]
@@ -694,11 +749,42 @@ class Settings:
                     "disabled_plugins": sorted(self._disabled_plugins),
                     "keymap": self._keymap,
                     "keymap_preset_label": self._keymap_preset_label,
+                    "bus_database_memory": [
+                        {
+                            "recording": key,
+                            "databases": [{"path": p, "channel": c} for p, c in entry],
+                        }
+                        for key, entry in self._bus_database_memory
+                    ],
+                    "last_bus_databases": [
+                        {"path": p, "channel": c} for p, c in self._last_bus_databases
+                    ],
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
+
+
+def _recording_key(path: str | os.PathLike) -> str:
+    """Memory key of a recording: its absolute path, case-normalised on
+    case-insensitive file systems (REQ-BUS-130)."""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _database_list(raw) -> list[tuple[str, int | None]]:
+    """Parse a stored database list; raises on any malformed entry."""
+    if not isinstance(raw, list):
+        raise TypeError("database list must be a list")
+    result = []
+    for entry in raw:
+        path, channel = entry["path"], entry["channel"]
+        if not isinstance(path, str) or (
+            channel is not None and (isinstance(channel, bool) or not isinstance(channel, int))
+        ):
+            raise TypeError("malformed database entry")
+        result.append((path, channel))
+    return result
 
 
 def apply_display_name_rule(name: str, settings: "Settings") -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -1202,3 +1203,66 @@ def test_keymap_defaults_on_missing_key(tmp_path: Path) -> None:
 
     assert s.keymap == {}
     assert s.keymap_preset_label == "Default"
+
+
+# ---------------------------------------------------------------------------
+# Bus recording database memory (#199, REQ-BUS-130-133)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.requirement("REQ-BUS-130")
+@pytest.mark.requirement("REQ-BUS-132")
+def test_bus_database_memory_persists(settings: Settings, tmp_path: Path) -> None:
+    rec = tmp_path / "drive.blf"
+    assert settings.bus_databases_for(rec) is None
+    assert settings.last_bus_databases == []
+    settings.remember_bus_databases(rec, [(str(tmp_path / "a.dbc"), None), (str(tmp_path / "b.dbc"), 2)])
+    reloaded = Settings(path=settings._path)
+    expected = [(str(tmp_path / "a.dbc"), None), (str(tmp_path / "b.dbc"), 2)]
+    assert reloaded.bus_databases_for(rec) == expected
+    assert reloaded.bus_databases_for(tmp_path / "other.blf") is None
+    assert reloaded.last_bus_databases == expected
+
+
+@pytest.mark.requirement("REQ-BUS-131")
+def test_bus_database_memory_keeps_the_50_most_recent(settings: Settings, tmp_path: Path) -> None:
+    for i in range(52):
+        settings.remember_bus_databases(tmp_path / f"r{i}.blf", [(f"/d/{i}.dbc", None)])
+    # r0, r1 are gone; r2 is now the oldest. Re-confirming r5 only moves it
+    # to the front, so one more new recording pushes out r2, not r5.
+    settings.remember_bus_databases(tmp_path / "r5.blf", [("/d/new.dbc", 1)])
+    settings.remember_bus_databases(tmp_path / "r52.blf", [("/d/52.dbc", None)])
+    reloaded = Settings(path=settings._path)
+    assert reloaded.bus_databases_for(tmp_path / "r0.blf") is None
+    assert reloaded.bus_databases_for(tmp_path / "r1.blf") is None
+    assert reloaded.bus_databases_for(tmp_path / "r2.blf") is None
+    assert reloaded.bus_databases_for(tmp_path / "r3.blf") is not None
+    assert reloaded.bus_databases_for(tmp_path / "r5.blf") == [(os.path.abspath("/d/new.dbc"), 1)]
+    assert reloaded.last_bus_databases == [(os.path.abspath("/d/52.dbc"), None)]
+
+
+def test_bus_database_memory_key_is_the_absolute_path(settings: Settings, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    settings.remember_bus_databases("drive.blf", [("a.dbc", None)])
+    assert settings.bus_databases_for(tmp_path / "drive.blf") == [(str(tmp_path / "a.dbc"), None)]
+
+
+@pytest.mark.requirement("REQ-BUS-133")
+@pytest.mark.parametrize("memory", [
+    "junk",
+    [{"recording": "/r.blf", "databases": [{"path": 3, "channel": None}]}],
+    [{"recording": "/r.blf"}],
+    [{"recording": "/r.blf", "databases": [{"path": "/a.dbc", "channel": "1"}]}],
+])
+def test_malformed_bus_database_memory_resets_only_itself(tmp_path: Path, memory) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({
+        "recent_files": [str(tmp_path / "x.mf4")],
+        "cursor_mode": "L/R",
+        "bus_database_memory": memory,
+        "last_bus_databases": [{"path": "/a.dbc", "channel": None}],
+    }))
+    s = Settings(path=path)
+    assert s.bus_databases_for("/r.blf") is None
+    assert s.last_bus_databases == []
+    assert s.cursor_mode == "L/R"                    # other settings survive
+    assert s.recent_files() == [tmp_path / "x.mf4"]

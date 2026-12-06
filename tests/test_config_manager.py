@@ -13,6 +13,7 @@ import pytest
 from mdf_viewer.config_manager import CONFIG_FORMAT_VERSION, ConfigManager
 from mdf_viewer.errors import ConfigLoadError
 from mdf_viewer.model.viewer_config import (
+    DatabaseConfig,
     MeasurementConfig,
     PluginStateConfig,
     SignalConfig,
@@ -791,8 +792,9 @@ def _vref(name: str) -> SignalRef:
     return SignalRef(name=name, measurement_index=-1, virtual=_CALC)
 
 
-def test_format_version_is_2_1() -> None:
-    assert CONFIG_FORMAT_VERSION == "2.1"
+def test_format_version_is_2_2() -> None:
+    # 2.1: #190 plugin state; 2.2: #199 bus recording databases.
+    assert CONFIG_FORMAT_VERSION == "2.2"
 
 
 @pytest.mark.requirement("REQ-PLUGIN-630")
@@ -910,3 +912,66 @@ def test_non_dict_plugin_state_section_is_ignored(tmp_path: Path) -> None:
     loaded = ConfigManager.load(path)
     assert loaded.plugin_state == ()
     assert loaded.virtual_measurements == ()
+
+
+# ---------------------------------------------------------------------------
+# Bus recording databases (#199, REQ-FILE-062)
+# ---------------------------------------------------------------------------
+
+def _blf_config(tmp_path: Path) -> ViewerConfig:
+    return _make_config(measurements=(
+        MeasurementConfig(
+            path=str(tmp_path / "rec" / "drive.blf"), label="M1", offset_s=0.0,
+            databases=(
+                DatabaseConfig(path=str(tmp_path / "dbc" / "trucks.dbc"), channel=None),
+                DatabaseConfig(path=str(tmp_path / "dbc" / "body.dbc"), channel=2),
+            ),
+        ),
+        MeasurementConfig(path=str(tmp_path / "rec" / "run.mf4"), label="M2", offset_s=0.0),
+    ))
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+@pytest.mark.parametrize("path_mode", ["absolute", "relative"])
+def test_databases_round_trip(tmp_path: Path, path_mode: str) -> None:
+    cfg_path = tmp_path / "ws.mvc"
+    ConfigManager.save(_blf_config(tmp_path), cfg_path, path_mode=path_mode)
+    loaded = ConfigManager.load(cfg_path)
+    dbs = loaded.measurements[0].databases
+    assert [d.channel for d in dbs] == [None, 2]
+    if path_mode == "relative":
+        assert [d.path for d in dbs] == [str(Path("dbc") / "trucks.dbc"), str(Path("dbc") / "body.dbc")]
+    else:
+        assert [Path(d.path).name for d in dbs] == ["trucks.dbc", "body.dbc"]
+    assert loaded.measurements[1].databases == ()
+
+
+def test_mdf_measurement_writes_no_databases_key(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "ws.mvc"
+    ConfigManager.save(_blf_config(tmp_path), cfg_path)
+    data = json.loads(cfg_path.read_text())
+    assert "databases" in data["measurements"][0]
+    assert "databases" not in data["measurements"][1]
+
+
+def test_file_without_databases_loads_as_empty(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "old.mvc"
+    ConfigManager.save(_make_config(measurement_path="/data/drive.blf"), cfg_path)
+    assert ConfigManager.load(cfg_path).measurements[0].databases == ()
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+@pytest.mark.parametrize("raw, expected", [
+    ("not a list", ()),
+    ([{"path": "a.dbc", "channel": None}, "junk", {"path": "", "channel": 1},
+      {"path": "b.dbc", "channel": "2"}, {"path": "c.dbc", "channel": True},
+      {"path": "d.dbc", "channel": 3}, {"channel": 1}],
+     (DatabaseConfig("a.dbc", None), DatabaseConfig("d.dbc", 3))),
+])
+def test_malformed_databases_are_parsed_leniently(tmp_path: Path, raw, expected) -> None:
+    cfg_path = tmp_path / "ws.mvc"
+    ConfigManager.save(_make_config(measurement_path="/data/drive.blf"), cfg_path)
+    data = json.loads(cfg_path.read_text())
+    data["measurements"][0]["databases"] = raw
+    cfg_path.write_text(json.dumps(data))
+    assert ConfigManager.load(cfg_path).measurements[0].databases == expected

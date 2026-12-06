@@ -52,6 +52,25 @@ class LoadResult:
     """
     succeeded: list[LoadedMeasurement] = field(default_factory=list)
     failed: list[tuple[str, MdfLoadError]] = field(default_factory=list)
+    #: Status-bar notices for files that opened with a problem, e.g. a bus
+    #: recording damaged partway through (#199, REQ-BUS-112).
+    notices: list[str] = field(default_factory=list)
+
+
+@dataclass
+class OpenRequest:
+    """A file to open whose loader the view has already prepared (#199).
+
+    Bus recordings need user input (the database dialog) before they can
+    become a measurement, so the view reads and builds them first and hands
+    the controller the finished loader, or the error that stopped it. A
+    plain path is still accepted wherever an OpenRequest is, and is opened
+    with loader_factory() as before. An OpenRequest with neither loader nor
+    error is opened by path the same way.
+    """
+    path: str
+    loader: MeasurementLoader | None = None
+    error: MdfLoadError | None = None
 
 
 @dataclass
@@ -104,7 +123,11 @@ if TYPE_CHECKING:
         SignalInfoProtocol,
         SignalTableProtocol,
     )
+    from collections.abc import Mapping
+
     from mdf_viewer.enums import CursorMode
+    from mdf_viewer.model.measurement_loader import MeasurementLoader
+    from mdf_viewer.model.viewer_config import DatabaseConfig
     from mdf_viewer.settings import Settings
 
 # Ordered color palette for new signals; cycles on overflow.
@@ -854,7 +877,7 @@ class AppController:
         self._emit_measurements_added(self._measurements)
         self.events.file_loaded.emit(FileLoadedEvent(path=str(path), tab=self.current_workspace))
 
-    def replace_measurements(self, paths: list[str | os.PathLike]) -> LoadResult:
+    def replace_measurements(self, paths: "list[str | os.PathLike | OpenRequest]") -> LoadResult:
         """Replace every currently loaded measurement with newly opened file(s) (REQ-FILE-021).
 
         Clears the active tab's signals, the Signal Browser, and the
@@ -879,15 +902,10 @@ class AppController:
         result = LoadResult()
         new_measurements: list[LoadedMeasurement] = []
         labels: list[str] = []
-        for path in paths:
-            loader = self._loader_factory()
-            try:
-                loader.open(path)
-            except MdfLoadError as exc:
-                logger.error("Failed to open measurement '%s': %s", path, exc)
-                result.failed.append((str(path), exc))
+        for item in paths:
+            path, loader = self._open_loader(item, result)
+            if loader is None:
                 continue
-            logger.info("Opened measurement '%s'", path)
             info = loader.measurement_info()
             label = make_label(self._measurement_load_counter, labels)
             self._measurement_load_counter += 1
@@ -917,11 +935,11 @@ class AppController:
         self._emit_measurements_added(new_measurements)
         if new_measurements:
             self.events.file_loaded.emit(
-                FileLoadedEvent(path=str(paths[0]), tab=self.current_workspace)
+                FileLoadedEvent(path=_request_path(paths[0]), tab=self.current_workspace)
             )
         return result
 
-    def add_measurements(self, paths: list[str | os.PathLike]) -> LoadResult:
+    def add_measurements(self, paths: "list[str | os.PathLike | OpenRequest]") -> LoadResult:
         """Load *paths* as additional measurements alongside what's already open (REQ-FILE-022).
 
         Purely additive: no existing tab's signals, zoom, cursor, or
@@ -932,15 +950,10 @@ class AppController:
         """
         result = LoadResult()
         labels = [m.label for m in self._measurements]
-        for path in paths:
-            loader = self._loader_factory()
-            try:
-                loader.open(path)
-            except MdfLoadError as exc:
-                logger.error("Failed to open measurement '%s': %s", path, exc)
-                result.failed.append((str(path), exc))
+        for item in paths:
+            path, loader = self._open_loader(item, result)
+            if loader is None:
                 continue
-            logger.info("Opened measurement '%s'", path)
             info = loader.measurement_info()
             label = make_label(self._measurement_load_counter, labels)
             self._measurement_load_counter += 1
@@ -963,6 +976,36 @@ class AppController:
             self.refresh_display_names()
             self._emit_measurements_added(result.succeeded)
         return result
+
+    def _open_loader(
+        self, item: "str | os.PathLike | OpenRequest", result: LoadResult
+    ) -> "tuple[str, MeasurementLoader | None]":
+        """Open one entry of an open/replace/add call (#199): a plain path
+        through loader_factory(), or an OpenRequest the view prepared.
+
+        A failure is recorded in *result.failed* and logged, and the loader
+        returned is None; a damaged-but-opened file adds a notice.
+        """
+        path = _request_path(item)
+        if isinstance(item, OpenRequest) and item.error is not None:
+            logger.error("Failed to open measurement '%s': %s", path, item.error)
+            result.failed.append((path, item.error))
+            return path, None
+        if isinstance(item, OpenRequest) and item.loader is not None:
+            loader = item.loader
+        else:
+            loader = self._loader_factory()
+            try:
+                loader.open(path)
+            except MdfLoadError as exc:
+                logger.error("Failed to open measurement '%s': %s", path, exc)
+                result.failed.append((path, exc))
+                return path, None
+        logger.info("Opened measurement '%s'", path)
+        damage = getattr(loader, "damage", None)
+        if damage:
+            result.notices.append(f"{Path(path).name}: {damage}")
+        return path, loader
 
     def add_virtual_measurement(
         self, loader: VirtualMeasurementLoader, label: str, owner_plugin: str
@@ -1219,6 +1262,10 @@ class AppController:
         self._announced_offsets.pop(id(measurement), None)
         if self._primary_measurement is measurement:
             self._primary_measurement = None
+        # Release the file (and a bus recording's frame store, #199). The
+        # legacy single-file loader is reopened by load_file(), so closing
+        # it here is harmless.
+        _close_loader(measurement.loader)
 
     def _emit_measurement_closed(self, measurement: LoadedMeasurement) -> None:
         """Emit measurement_closed for *measurement*, then invalidate its
@@ -1284,7 +1331,7 @@ class AppController:
         self.refresh_display_names()
 
     def replace_single_measurement(
-        self, measurement: LoadedMeasurement, path: str | os.PathLike
+        self, measurement: LoadedMeasurement, path: "str | os.PathLike | OpenRequest"
     ) -> LoadResult:
         """Swap *measurement*'s underlying file for *path* in place (REQ-FILE-100..107).
 
@@ -1320,18 +1367,14 @@ class AppController:
         # vanish if the plugin that "owns" it deactivates).
         if measurement.owner_plugin is not None:
             result.failed.append(
-                (str(path), MdfLoadError("Cannot replace a virtual measurement's data."))
+                (_request_path(path), MdfLoadError("Cannot replace a virtual measurement's data."))
             )
+            _close_loader(path.loader if isinstance(path, OpenRequest) else None)
             return result
 
-        loader = self._loader_factory()
-        try:
-            loader.open(path)
-        except MdfLoadError as exc:
-            logger.error("Failed to open measurement '%s': %s", path, exc)
-            result.failed.append((str(path), exc))
+        path, loader = self._open_loader(path, result)
+        if loader is None:
             return result
-        logger.info("Opened measurement '%s'", path)
         info = loader.measurement_info()
 
         self._remove_measurement_signals(measurement)
@@ -1342,8 +1385,10 @@ class AppController:
         # the new file, and gets a fresh token the next time a plugin sees it.
         self._emit_measurement_closed(measurement)
 
+        old_loader = measurement.loader
         measurement.loader = loader
         measurement.info = info
+        _close_loader(old_loader)
         result.succeeded.append(measurement)
         if self._settings is not None:
             self._settings.add_recent(path)
@@ -1363,6 +1408,7 @@ class AppController:
         measurement_configs: "list[MeasurementConfig]",
         primary_index: int | None,
         synchronized: bool,
+        prepared: "Mapping[int, MeasurementLoader | None] | None" = None,
     ) -> "list[LoadedMeasurement | None]":
         """Load every saved MeasurementConfig, index-aligned with the saved
         list (#106 Phase 1) — a failure at position *i* leaves `None` at
@@ -1392,20 +1438,32 @@ class AppController:
 
         Assumes `AppController` is already down to a single, clean tab
         (Phase 0) — this method only touches the measurement pool.
+
+        *prepared* maps a position in *measurement_configs* to a loader the
+        view already built for it (#199: bus recordings need their database
+        list applied first). An explicit None there means that entry failed
+        and stays None — it is never retried as an MDF file by path.
         """
         # Close everything currently loaded first, virtual measurements
         # included, with a measurement_closed notification for each
         # (REQ-PLUGIN-594) — previously the pool was overwritten silently.
         self._discard_all_measurements()
 
+        prepared = prepared or {}
         results: list[LoadedMeasurement | None] = []
-        for mc in measurement_configs:
-            loader = self._loader_factory()
-            try:
-                loader.open(mc.path)
-            except MdfLoadError:
-                results.append(None)
-                continue
+        for i, mc in enumerate(measurement_configs):
+            if i in prepared:
+                loader = prepared[i]
+                if loader is None:
+                    results.append(None)
+                    continue
+            else:
+                loader = self._loader_factory()
+                try:
+                    loader.open(mc.path)
+                except MdfLoadError:
+                    results.append(None)
+                    continue
             info = loader.measurement_info()
             results.append(
                 LoadedMeasurement(loader=loader, info=info, label=mc.label, offset_s=mc.offset_s)
@@ -2470,6 +2528,7 @@ class AppController:
                 path=str(m.loader.path) if m.loader.is_open and m.loader.path is not None else "",
                 label=m.label,
                 offset_s=m.offset_s,
+                databases=_database_configs(m.loader),
             )
             for m in real_measurements
         )
@@ -2976,3 +3035,27 @@ class AppController:
     @current_config_path.setter
     def current_config_path(self, value: Path | None) -> None:
         self._current_config_path = value
+
+
+def _request_path(item: "str | os.PathLike | OpenRequest") -> str:
+    return item.path if isinstance(item, OpenRequest) else str(item)
+
+
+def _close_loader(loader) -> None:
+    """Close *loader*, never raising: teardown must not fail (#199)."""
+    if loader is None:
+        return
+    try:
+        loader.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("Closing a measurement's loader failed")
+
+
+def _database_configs(loader) -> "tuple[DatabaseConfig, ...]":
+    """The database list of a bus recording, for .mvc capture (#199)."""
+    from mdf_viewer.model.blf_loader import BlfLoader
+    from mdf_viewer.model.viewer_config import DatabaseConfig
+
+    if not isinstance(loader, BlfLoader):
+        return ()
+    return tuple(DatabaseConfig(path=path, channel=channel) for path, channel in loader.databases)

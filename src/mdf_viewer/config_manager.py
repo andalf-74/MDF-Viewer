@@ -19,6 +19,7 @@ from pathlib import Path
 
 from mdf_viewer.errors import ConfigLoadError
 from mdf_viewer.model.viewer_config import (
+    DatabaseConfig,
     MeasurementConfig,
     PluginStateConfig,
     SignalConfig,
@@ -32,8 +33,8 @@ from mdf_viewer.model.viewer_config import (
 
 CONFIG_FILE_FILTER = "MDF Viewer Config (*.mvc);;All Files (*)"
 # 2.1 (#190): plugin_state, virtual_measurements, and "virtual" on saved
-# signal references.
-CONFIG_FORMAT_VERSION = "2.1"
+# signal references. 2.2 (#199): "databases" on a bus recording's measurement.
+CONFIG_FORMAT_VERSION = "2.2"
 
 
 class ConfigManager:
@@ -61,7 +62,7 @@ class ConfigManager:
         data = {
             "format_version": config.format_version,
             "measurements": [
-                {"path": resolve(m.path), "label": m.label, "offset_s": m.offset_s}
+                ConfigManager._measurement_to_dict(m, resolve)
                 for m in config.measurements
             ],
             "primary_measurement_index": config.primary_measurement_index,
@@ -91,6 +92,36 @@ class ConfigManager:
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _measurement_to_dict(m: MeasurementConfig, resolve) -> dict:
+        d = {"path": resolve(m.path), "label": m.label, "offset_s": m.offset_s}
+        if m.databases:
+            # Stored abs or relative like the measurement path (REQ-FILE-062).
+            d["databases"] = [
+                {"path": resolve(db.path), "channel": db.channel} for db in m.databases
+            ]
+        return d
+
+    @staticmethod
+    def _databases_from(raw) -> tuple[DatabaseConfig, ...]:
+        """Leniently parse a saved "databases" list (#199): anything
+        malformed is dropped rather than failing the whole load, and a
+        missing or malformed list is empty (so the database dialog opens)."""
+        if not isinstance(raw, list):
+            return ()
+        result = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            path = entry.get("path")
+            channel = entry.get("channel")
+            if not isinstance(path, str) or not path:
+                continue
+            if channel is not None and (isinstance(channel, bool) or not isinstance(channel, int)):
+                continue
+            result.append(DatabaseConfig(path=path, channel=channel))
+        return tuple(result)
 
     @staticmethod
     def _ref_to_dict(ref: SignalRef) -> dict:
@@ -191,6 +222,7 @@ class ConfigManager:
                         path=str(m.get("path", "")),
                         label=str(m.get("label", "")),
                         offset_s=float(m.get("offset_s", 0.0)),
+                        databases=ConfigManager._databases_from(m.get("databases")),
                     )
                     for m in data.get("measurements", [])
                 )

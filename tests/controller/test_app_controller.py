@@ -6737,3 +6737,126 @@ def test_apply_virtual_settings_matches_registered_label_after_disambiguation(ct
     assert m.label == "Virtual (2)"
     ctrl.apply_virtual_measurement_settings((_vm_cfg(label="Virtual (2)", offset=1.0),))
     assert m.offset_s == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Prepared loaders: OpenRequest, notices, closing, restore (#199 M5)
+# ---------------------------------------------------------------------------
+
+def _prepared_loader(damage: str | None = None) -> MagicMock:
+    loader = _make_pool_loader()
+    loader.damage = damage
+    return loader
+
+
+def test_open_request_uses_the_prepared_loader_without_opening(deps: dict) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    factory_loader = _make_pool_loader()
+    prepared = _prepared_loader()
+    ctrl2 = _make_ctrl_with_loaders(deps, [factory_loader])
+    result = ctrl2.replace_measurements([OpenRequest("drive.blf", loader=prepared), "run.mf4"])
+    assert [m.loader for m in result.succeeded] == [prepared, factory_loader]
+    prepared.open.assert_not_called()
+    factory_loader.open.assert_called_once_with("run.mf4")
+
+
+def test_open_request_error_is_reported_like_a_failed_open(deps: dict) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    err = MdfLoadError("bad header")
+    ctrl2 = _make_ctrl_with_loaders(deps, [_make_pool_loader()])
+    result = ctrl2.add_measurements([OpenRequest("x.blf", error=err), "ok.mf4"])
+    assert result.failed == [("x.blf", err)]
+    assert len(result.succeeded) == 1
+
+
+@pytest.mark.requirement("REQ-BUS-112")
+def test_damaged_recording_adds_a_notice(deps: dict) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    ctrl2 = _make_ctrl_with_loaders(deps, [])
+    damaged = _prepared_loader("The file is damaged: bad block at byte 99. 12 frames were read before it.")
+    result = ctrl2.add_measurements([OpenRequest("/rec/drive.blf", loader=damaged)])
+    assert result.notices == [
+        "drive.blf: The file is damaged: bad block at byte 99. 12 frames were read before it."
+    ]
+
+
+def test_discarded_measurements_close_their_loaders(deps: dict) -> None:
+    a, b = _make_pool_loader(), _make_pool_loader()
+    ctrl2 = _make_ctrl_with_loaders(deps, [a, b, _make_pool_loader()])
+    ctrl2.replace_measurements(["a.mf4", "b.mf4"])
+    ctrl2.close_measurement(ctrl2.measurements[0])
+    a.close.assert_called_once()
+    b.close.assert_not_called()
+    ctrl2.replace_measurements(["c.mf4"])
+    b.close.assert_called_once()
+
+
+@pytest.mark.requirement("REQ-FILE-109")
+def test_replace_single_accepts_a_prepared_loader_and_closes_the_old_one(deps: dict) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    old = _make_pool_loader()
+    ctrl2 = _make_ctrl_with_loaders(deps, [old])
+    ctrl2.replace_measurements(["run.mf4"])
+    measurement = ctrl2.measurements[0]
+    new = _prepared_loader()
+    result = ctrl2.replace_single_measurement(measurement, OpenRequest("drive.blf", loader=new))
+    assert result.succeeded == [measurement]
+    assert measurement.loader is new
+    old.close.assert_called_once()
+
+
+def test_replace_single_failure_leaves_measurement_untouched(deps: dict) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+
+    old = _make_pool_loader()
+    ctrl2 = _make_ctrl_with_loaders(deps, [old])
+    ctrl2.replace_measurements(["run.mf4"])
+    measurement = ctrl2.measurements[0]
+    result = ctrl2.replace_single_measurement(
+        measurement, OpenRequest("drive.blf", error=MdfLoadError("nope")))
+    assert result.failed and measurement.loader is old
+    old.close.assert_not_called()
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_restore_uses_prepared_loaders_and_never_retries_a_failed_one(deps: dict) -> None:
+    by_path = _make_pool_loader()
+    ctrl2 = _make_ctrl_with_loaders(deps, [by_path])
+    prepared = _prepared_loader()
+    configs = [
+        _make_measurement_config("drive.blf", "Bus"),
+        _make_measurement_config("run.mf4", "Run"),
+        _make_measurement_config("broken.blf", "Broken"),
+    ]
+    results = ctrl2.restore_measurements(
+        configs, primary_index=0, synchronized=False, prepared={0: prepared, 2: None})
+    assert results[0].loader is prepared
+    assert results[1].loader is by_path
+    assert results[2] is None
+    by_path.open.assert_called_once_with("run.mf4")  # broken.blf never opened as MDF
+
+
+@pytest.mark.requirement("REQ-FILE-062")
+def test_capture_config_saves_a_bus_recordings_databases(deps: dict, tmp_path) -> None:
+    from mdf_viewer.controller.app_controller import OpenRequest
+    from mdf_viewer.model.blf_loader import BlfLoader
+    from mdf_viewer.model.blf_reader import read_blf
+    from tests.model.blf_writer import can_message, write_blf
+    from tests.model.dbc_text import message, write_dbc
+
+    dbc = write_dbc(tmp_path / "body.dbc", message(
+        "Body", 0x123, ['SG_ Door : 0|8@1+ (1,0) [0|0] "" ECU'], extended=False))
+    blf = write_blf(tmp_path / "drive.blf", [can_message(0.1, 2, 0x123, b"\x01", extended=False)])
+    loader = BlfLoader.build(read_blf(blf), [(dbc, 2)])
+    ctrl2 = _make_ctrl_with_loaders(deps, [])
+    ctrl2.replace_measurements([OpenRequest(str(blf), loader=loader)])
+    deps["plot"].get_zoom_state.return_value = _make_zoom_state()
+    deps["plot"].get_axis_grouping.return_value = ([], [])
+    config = ctrl2.capture_config(tmp_path / "ws.mvc")
+    (mc,) = config.measurements
+    assert mc.path == str(blf)
+    assert [(d.path, d.channel) for d in mc.databases] == [(str(dbc), 2)]

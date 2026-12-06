@@ -115,12 +115,23 @@ class TabConfig:
 
 
 @dataclass(frozen=True)
+class DatabaseConfig:
+    """One DBC file decoding a bus recording (#199, REQ-FILE-062)."""
+
+    path: str                 # raw — abs or relative, not yet resolved
+    channel: int | None       # bus channel, or None for "All channels"
+
+
+@dataclass(frozen=True)
 class MeasurementConfig:
     """One loaded measurement's saved state (#106, #101/#102/#103)."""
 
     path: str                                         # raw — abs or relative, not yet resolved
     label: str
     offset_s: float
+    #: The database list a bus recording was decoded with (#199), in list
+    #: order; empty for MDF files.
+    databases: tuple[DatabaseConfig, ...] = ()
 
 
 @dataclass(frozen=True)
