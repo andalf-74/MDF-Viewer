@@ -1,4 +1,4 @@
-"""Shared "pick the fastest-sampled signal" helper.
+"""Shared sample-rate helpers: the fastest-sampled signal, and a signal's raster.
 
 Used by CursorController (REQ-PLOT-091, arrow-key stepping) and
 model.signal_search (REQ-SEARCH-031, the search scan grid).
@@ -7,6 +7,8 @@ model.signal_search (REQ-SEARCH-031, the search scan grid).
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 if TYPE_CHECKING:
     from mdf_viewer.view_model.active_signal import ActiveSignal
@@ -31,3 +33,25 @@ def highest_rate_signal(signals: list[ActiveSignal]) -> Any | None:
             best_rate = rate
             best = signal
     return best
+
+
+def compute_raster(timestamps: np.ndarray) -> float | None:
+    """Return the fixed raster in seconds, or None when variable or indeterminate.
+
+    Uses the median interval as the raster candidate (robust against dropped
+    frames dragging a mean off the true rate) and measures each interval's
+    deviation from the nearest integer multiple of that candidate, so a
+    dropped sample — which produces a clean multiple of the raster, not
+    noise — doesn't get counted as evidence of a variable rate.
+    """
+    if len(timestamps) < 2:
+        return None
+    intervals = np.diff(timestamps)
+    median = float(np.median(intervals))
+    if median <= 0:
+        return None
+    multiples = np.maximum(np.round(intervals / median), 1)
+    expected = multiples * median
+    if float(np.percentile(np.abs(intervals - expected) / expected, 99)) <= 0.05:
+        return median
+    return None

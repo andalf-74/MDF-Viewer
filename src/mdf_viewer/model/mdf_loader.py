@@ -18,6 +18,7 @@ from mdf_viewer.errors import MdfLoadError
 from mdf_viewer.model.measurement import MeasurementInfo
 from mdf_viewer.model.signal_data import SignalData
 from mdf_viewer.model.signal_metadata import SignalMetadata
+from mdf_viewer.model.signal_rate import compute_raster as _compute_raster
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,28 +308,6 @@ class MdfLoader:
 # ---------------------------------------------------------------------------
 # Module-level helpers (no MdfLoader state needed)
 # ---------------------------------------------------------------------------
-
-def _compute_raster(timestamps: np.ndarray) -> float | None:
-    """Return the fixed raster in seconds, or None when variable or indeterminate.
-
-    Uses the median interval as the raster candidate (robust against dropped
-    frames dragging a mean off the true rate) and measures each interval's
-    deviation from the nearest integer multiple of that candidate, so a
-    dropped sample — which produces a clean multiple of the raster, not
-    noise — doesn't get counted as evidence of a variable rate.
-    """
-    if len(timestamps) < 2:
-        return None
-    intervals = np.diff(timestamps)
-    median = float(np.median(intervals))
-    if median <= 0:
-        return None
-    multiples = np.maximum(np.round(intervals / median), 1)
-    expected = multiples * median
-    if float(np.percentile(np.abs(intervals - expected) / expected, 99)) <= 0.05:
-        return median
-    return None
-
 
 def _channel_unit(channel) -> str:
     """Return the channel's unit.
