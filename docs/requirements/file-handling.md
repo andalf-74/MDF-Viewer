@@ -38,8 +38,12 @@ file, it is opened through the bus-recording flow — read the file, then
 choose its DBC files (`bus-recordings.md` REQ-BUS-020–038) — regardless of
 which entry point was used, and is then loaded like any other measurement
 file [REQ-FILE-014]. The File ▸ Open dialog lists `.blf` files under "All
-Supported Files" and under their own "Bus Recordings (*.blf)" filter
-[REQ-FILE-015].
+Supported Files" and under their own "Bus Recordings (*.blf)" filter, and
+lists `.dbc` files under "All Supported Files" so they can be chosen
+together with BLF files (`bus-recordings.md` REQ-BUS-036) [REQ-FILE-015]. A
+selection containing only `.dbc` files opens nothing and shows a message
+explaining that DBC files are chosen together with a `.blf` recording
+[REQ-FILE-016].
 
 Opening or dropping one or more files while at least one measurement is
 already loaded asks the user, once per operation, whether to Replace

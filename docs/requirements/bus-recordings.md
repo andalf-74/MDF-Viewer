@@ -14,6 +14,7 @@ MDF files (#199, scoped by the #195 spike and a grill-me recorded on #199).
 - Showing undecoded frames as raw byte signals: #200.
 - A streaming frame store for very large recordings: #201.
 - MDF invalidation bits: #202.
+- Reassembling J1939 transport-protocol (multi-packet) messages: #203.
 - LIN, FlexRay and Ethernet decoding.
 - Screen layout (`docs/ui.md`) and module structure (`docs/api.md`).
 
@@ -76,7 +77,10 @@ When several BLF files are opened in one operation, each gets its own
 database dialog [REQ-BUS-037]. Each of those dialogs offers a "Use these
 databases for all remaining recordings" option; choosing it applies the
 confirmed list and channel settings to every remaining BLF file in that
-operation, with no further dialog [REQ-BUS-038].
+operation, with no further dialog [REQ-BUS-038]. A remaining file that the
+applied list decodes none of the frames of gets its own database dialog,
+as in REQ-BUS-115 [REQ-BUS-039]. A file opened with an applied list is
+remembered like a confirmed one (REQ-BUS-130).
 
 ## Database Assignment and Precedence
 
@@ -100,7 +104,10 @@ standard/extended ID type [REQ-BUS-052]. CAN frames that match no message in
 any applicable DBC file are counted, and the count of such frames and of their
 distinct IDs is reported in the measurement's file-level information
 (REQ-BUS-101); the Signal Browser lists only signals decoded from matched
-messages [REQ-BUS-053].
+messages [REQ-BUS-053]. J1939 transport-protocol frames (TP.CM and TP.DT)
+are matched and decoded like any other frame: as the DBC messages that
+define them, if any, otherwise counted as unmatched frames under
+REQ-BUS-053 [REQ-BUS-054].
 
 ## Channel Groups and Signal Names
 
@@ -122,7 +129,9 @@ least one frame for it [REQ-BUS-064].
 A multiplexer (selector) signal is decoded as an ordinary signal, with one
 sample per frame of its message [REQ-BUS-070]. A multiplexed signal has
 samples only at the frames whose multiplexer value selects it, so its
-timestamps are those frames' timestamps [REQ-BUS-071]. A multiplexed signal
+timestamps are those frames' timestamps [REQ-BUS-071]. A multiplexed
+signal can be selected by a single multiplexer value or by ranges of
+values, as the DBC file defines [REQ-BUS-073]. A multiplexed signal
 that no frame in the recording selects is not listed in the Signal Browser
 [REQ-BUS-072].
 
@@ -144,13 +153,20 @@ numbers is treated as integer-valued (`plotting.md` REQ-PLOT-013)
 samples, ignoring invalid samples, the same way as for MDF signals
 [REQ-BUS-087]. The DBC file's declared minimum and maximum, and for J1939
 messages the SPN and PGN where known, are shown as additional signal
-information [REQ-BUS-088].
+information [REQ-BUS-088]. A frame whose payload is shorter than its DBC
+message gives a sample to each signal lying wholly inside the received
+payload, and no sample to any signal extending beyond it [REQ-BUS-089].
 
 ## J1939 Invalid Values
 
 For a signal in a message marked as J1939, every raw value above the J1939
 valid range for that signal's bit length — the reserved, "error" and "not
-available" values — is an invalid sample [REQ-BUS-090]. An invalid sample
+available" values — is an invalid sample [REQ-BUS-090]. The valid ranges
+are those of SAE J1939-71 as applied by asammdf's `MAX_VALID_J1939` table:
+a 4-bit value is valid up to 0xA, and wider values up to the J1939 maximum
+for the bit length rounded up to the next defined size; 1-bit and 2-bit
+values have no invalid range, since 2-bit status fields legitimately use
+all four values [REQ-BUS-094]. An invalid sample
 keeps its timestamp and has no value, so it is drawn as a gap and handled
 as described in `plotting.md`'s "Invalid Samples (Gaps)" section
 [REQ-BUS-091]. Every raw value of a signal in a message not marked as J1939,
@@ -163,16 +179,18 @@ signal's samples are invalid when that number is above zero
 
 A BLF measurement's file-level information shows: the file name; the format
 (BLF, plus the logging application and its version when the file header
-records them); the recording start time from the file header; the time of
+records them), in the row labelled "Format" that every measurement's
+information uses for its file format; the recording start time from the file header; the time of
 the first frame, relative to that start; the duration from the start to the
 last frame; the number of frames on each bus channel; and each DBC file used
 with its bus-channel setting [REQ-BUS-100]. It also shows the number of
 unmatched CAN frames and their distinct IDs (REQ-BUS-053), and, only when
 above zero, the number of skipped frames per bus type (REQ-BUS-012), the
 number of malformed DBC entries skipped (REQ-BUS-114), and the damaged-file
-notice (REQ-BUS-112) [REQ-BUS-101]. The text annotations recorded in the BLF
-file, if any, are shown as the measurement's comment, in recorded order
-[REQ-BUS-102].
+notice (REQ-BUS-112) [REQ-BUS-101]. The user text annotations recorded in the
+BLF file (text objects with source 0), if any, are shown as the
+measurement's comment, in recorded order; text objects the logging tool
+writes for its own use (any other source) are ignored [REQ-BUS-102].
 
 ## Damaged or Unexpected Input
 
@@ -217,7 +235,9 @@ database memory is reset to empty rather than preventing startup
 A BLF measurement is saved in and restored from `.mvc` session files, and
 replaced like any other measurement; the BLF-specific parts are in
 `file-handling.md` (REQ-FILE-062, REQ-FILE-109). Changing the DBC files of
-an open BLF measurement is done by replacing it with the same BLF file
-[REQ-BUS-140]. The Windows installer offers to associate `.blf` files with
+an open BLF measurement is done by replacing it with the same BLF file; the
+database dialog then opens pre-filled with the DBC files and channel
+settings that measurement currently uses, taking precedence over
+REQ-BUS-034 [REQ-BUS-140]. The Windows installer offers to associate `.blf` files with
 the application, unchecked by default [REQ-BUS-150]. This is verified by
 building and running the installer, like `non-functional.md` REQ-NFR-040.

@@ -1174,3 +1174,118 @@ Requirements: `docs/requirements/plugin-api.md` "Workspace State (#190)", REQ-PL
 4. `PluginWorkspaceState`: `collect`/`restore`/`has_state`/`record_before_deactivate`, the `Plugin` hooks, deep copies, validation; pure unit tests without Qt.
 5. Wiring: `app.py` hooks, restore step placement under the busy cursor, re-applying offsets and labels, report dialog, close prompt, zero-measurement Load. **Live-test checkpoint** with the dev demo plugin extended to save state: save/load, Sync, an X-axis tab on a virtual signal, a disabled plugin, Apply Config.
 6. Mid-session disable/reload recording, plugin-author docs, demo-plugin wrap-up. **Second live test:** Reload, disable and Rescan after a restore, then save and reload.
+
+### BLF Bus Recordings Decoded with DBC Files (#199): design, reviewed, not yet implemented
+
+**Context.** The #195 spike settled the approach: a built-in loader satisfying `MeasurementLoader`, with lazy decoding, our own BLF reader (no python-can), and canmatrix for DBC. Requirements are in `docs/requirements/bus-recordings.md` (REQ-BUS-*), plus REQ-FILE-014–016/055/062/109, REQ-PLOT-350–354, REQ-SEARCH-033, REQ-XAXIS-025, REQ-PLUGIN-587, REQ-NFR-060/061 and REQ-MDF-053. One Plan-agent review against the code (2026-12-06) found 5 blocking and 17 should-fix issues; all are folded in below. Grill-me Q21 split J1939 transport-protocol reassembly out into #203.
+
+**Model (no Qt)**
+- `model/blf_reader.py` — `read_blf(path, progress, is_cancelled) -> BlfRecording`. Reading:
+  - Seeks to the header's `header_size` and streams LOBJ objects.
+  - Decompresses LOG_CONTAINERs (zlib) one at a time, carrying a remainder across container boundaries. Object padding is `size % 4`.
+  - Per container, the object headers are walked in Python (type, size and offset only); the CAN_MESSAGE/2 and CAN_FD_MESSAGE/_64 fields are then gathered with numpy fancy indexing on `np.frombuffer`. This avoids per-frame `struct` calls, which is what makes REQ-NFR-060 (100 MB within 15 s) reachable.
+
+  Frame and object details:
+  - Object header v1 and v2 are supported; unknown versions are skipped.
+  - The timestamp unit comes from the object flags (10 µs or 1 ns).
+  - Remote frames are skipped. A classical DLC above 8 is clamped to 8; an FD payload's length is `validDataBytes`.
+  - `fd` comes from the EDL flag, not the object type. Channel is u8 for FD_64 and u16 otherwise.
+  - Only APP_TEXT objects with source 0 become annotations (REQ-BUS-102).
+
+  Errors:
+  - An unreadable header raises `BlfReadError` (an `MdfLoadError` subclass).
+  - Corruption partway through ends the read with `damage` set.
+  - Cancelling raises `BlfReadCancelled`, which is deliberately not an `MdfLoadError`.
+  - A top-level guard turns any other unexpected exception into damage or `BlfReadError`.
+- `model/bus_frames.py` — the `FrameStore` protocol plus `InMemoryFrameStore`, keyed by `RawFrameKey(channel, can_id, extended, fd)`, with `frames(key) -> (timestamps, payloads, lengths)`. This is the seam #201 (streaming) and #203 (TP reassembly) plug into.
+  - Per-key buffers start small and are trimmed after reading. That gives about 17 B per classical frame against REQ-NFR-061's limit of 32.
+  - Each key's timestamps are sorted with a stable sort, since BLF does not guarantee time order and every consumer relies on `searchsorted`.
+- `model/bus_database.py` — imports `canmatrix.formats.dbc` directly and calls `dbc.load`. Going through `formats.loadp` would load parsers via `importlib`, which PyInstaller doesn't see, and would also load the slower arxml/xlsx parsers.
+  - Converts everything into our own frozen dataclasses (`BusMessage`, `BusSignal`), so canmatrix types never leave this module. `Decimal` values become `float()`, and Motorola start bits are normalised through `get_startbit(bit_numbering=1, start_little=True)`.
+  - `is_j1939` comes from `frame.attribute("VFrameFormat", db)`, so a `BA_DEF_DEF_` default is honoured too.
+  - A counting handler on canmatrix's logger during the load counts entries canmatrix skips by itself, so they are included in REQ-BUS-114's count.
+  - Parsed DBCs are cached by (path, mtime), so the dialog's live preview and the final build share one parse.
+- `model/bus_matching.py` — `match_recording(store, databases) -> MatchPlan`. It works on unique raw keys only, so it is cheap enough to rerun on every dialog change for the preview.
+  - The J1939 PGN excludes priority, and for PDU1 also the destination address, the same as canmatrix's `ArbitrationId.pgn`.
+  - Matching order: a PGN + source-address pass across all applicable DBCs in precedence order (channel-specific first, then list order), then a PGN-only pass. Non-J1939 messages match by exact ID and ID type.
+  - Group identity includes the DBC index and frame ID, so two DBCs defining the same message name can't produce clashing group names. Group order is deterministic.
+- `model/bus_decode.py` — vectorised bit extraction over a group's payload matrix.
+  - A two-word (2 × uint64) combine covers signals that aren't byte-aligned and span 9 bytes.
+  - Handles Intel/Motorola layouts, sign extension and IEEE floats, then applies factor and offset.
+  - Frames too short for a signal drop that sample (REQ-BUS-089).
+  - Multiplexer selection uses the raw multiplexer value against value ranges (REQ-BUS-073).
+  - J1939 invalid values are checked on the unsigned raw value before sign extension and never for float signals. The table follows asammdf's `MAX_VALID_J1939`: no 1-/2-bit entry (asammdf issue #1237), 4-bit valid up to 0xA, other sizes rounded up (REQ-BUS-094).
+  - A group fed by several raw keys is merged with a stable sort by time.
+  - It is checked against canmatrix's own per-frame decode, on full-length payloads only, because canmatrix pads short frames with 0xFF.
+- `model/blf_loader.py` — `BlfLoader.build(path, recording, databases)`, which raises `DbcLoadError` or `NoFramesMatchedError`.
+  - `channel_tree()` and a name→metadata index are cached. `find_signal_by_name` is called once per signal during carry-over and label import.
+  - `load_signal` decodes lazily, with no unbounded sample cache.
+  - `raster_s` reuses `_compute_raster`, moved to a shared model module.
+  - An all-NaN signal gets min/max `None`.
+  - `close()` releases the frame store; `_discard_measurement` and `replace_single_measurement` now call `loader.close()`.
+  - Exposes `databases` for `.mvc` capture and `damage` for the status-bar notice.
+
+**Controller.**
+- `OpenRequest(path, loader: MeasurementLoader | None, error: MdfLoadError | None)`. Every entry point (`load_file`, `replace_measurements`, `add_measurements`, `replace_single_measurement`) goes through one `_open_loader()`. Plain paths still work.
+- An `error` goes into `LoadResult.failed`, which keeps REQ-FILE-023's single collated error dialog.
+- `restore_measurements(..., prepared: Mapping[int, MeasurementLoader | None])`: an explicit `None` means "failed" and puts `None` at that index, so a BLF entry never falls through to `MdfLoader`.
+- `LoadResult` gains `notices`, used for REQ-BUS-112's damage message.
+- `.mvc`:
+  - `MeasurementConfig.databases: tuple[DatabaseConfig(path, channel)]`, written abs/rel like the measurement path. A missing or malformed entry is parsed leniently as `()`.
+  - `format_version` goes from "2.1" to "2.2".
+  - Apply Config ignores `databases` (it never opens files).
+  - A BLF entry with an empty `databases` list opens the dialog.
+
+**View.**
+- `view/bus_open_flow.py` (`BusOpenFlow`, a view-level orchestrator like `workspace_session_controller.py`) runs: read with progress → `BusDatabaseDialog` with live preview → `BlfLoader.build`.
+  - A `.dbc` error or a zero-match result reopens the dialog on the frames already read.
+  - "Use for all remaining" falls back to the file's own dialog when it decodes nothing (REQ-BUS-039), and auto-applied files are remembered too.
+- **Threading: the read stays on the GUI thread.** A QThread worker would not remove reentrancy, because `_load_files` still waits in a nested loop. It would also add the #76 "destroyed while running" risk and GIL contention with the pure-Python parse. Hardening:
+  - The QProgressDialog is application-modal, with `setMinimumDuration(0)` and an explicit `show()`, so it is modal from the first moment.
+  - `processEvents` is throttled to about every 50 ms.
+  - The read runs outside `busy_cursor`.
+  - The dialog is closed and `deleteLater()`'d afterwards, so its forceShow timer can't resurface it.
+  - A `MainWindow._bus_flow_active` guard rejects any other open/replace/config action and treats `closeEvent` as Cancel.
+  - Drop and command-line opens are deferred with `QTimer.singleShot(0)`, so Explorer's drag isn't blocked. The CLI uses a new public `MainWindow.open_paths()`.
+- **Order of steps:** Replace/Add prompt → BLF flow → "keep signals?" snapshot → controller call. The read is never wasted on a cancelled prompt; cancelling the flow leaves everything untouched (REQ-BUS-022) because nothing has changed yet; the keep-signals question is asked only when a load will really happen. `_replace_single_measurement` follows the same order: file dialog → flow → snapshots → controller.
+- **Session restore:** the flow runs inside `workspace_session_controller.obtain()`, after the locate prompt and `confirm_missing_measurements` and before `reset_to_single_tab()`. A cancel there leaves the workspace intact (REQ-FILE-062). A `.blf` found through the locate prompt goes through the same preparation, using its saved DBCs.
+- **Filters:** `.blf`, plus `.dbc` under "All Supported Files", is added to all three filter sites: `main_window.py`'s two constants and the duplicate in `workspace_session_controller.py`. A `.dbc`-only selection shows a hint (REQ-FILE-016).
+- **Measurement Info:** the "MDF version" row is renamed "Format" for every measurement (REQ-MDF-053).
+- **Settings:** `bus_database_memory` (most recent first, 50 entries, keys normalised with `normcase(abspath)`) and `last_bus_databases`. They are validated in their own `try` block that resets only these keys, because `Settings._load`'s existing handler resets *all* settings and doesn't catch `ValueError`/`AttributeError` (REQ-BUS-133).
+
+**NaN safety (REQ-PLOT-350–354 etc.).** MDF float channels can already contain NaN, so this part is also a latent bugfix for MDF and is tested with MDF data too.
+- **pyqtgraph:** peak downsampling (`PlotDataItem` uses `max`/`min` per bin) turns a whole bin into NaN, so a curve with scattered invalid samples vanishes when zoomed out. Fallback order, chosen by a prototype test (1 % scattered NaN, fully zoomed out, `stepMode="right"`):
+  1. turn off auto-downsampling for curves that contain NaN, keeping clipToView;
+  2. otherwise use `subsample` for those curves;
+  3. only if neither works, a `PlotDataItem` subclass.
+
+  `connect` stays at its default (`'auto'` already switches to `'finite'`), so MDF curves keep the `skipFiniteCheck` fast path.
+- **Cursors:**
+  - `interpolate()` returns NaN when the governing sample is invalid; `None` still means out of range.
+  - The enum formatters check for NaN before `int(round(...))` and show "n/a". This covers `cursor_controller._fmt_value`, `cursors.py:636`, the axis-row push and the Δ text.
+  - An "n/a" canvas label is positioned at the last valid sample, or at the visible Y centre if there is none.
+- **X-Axis tabs:**
+  - `time_to_axis_render_x` never returns NaN; it falls back to the nearest preceding valid axis value.
+  - `nearest_instant_by_value` and `step_by_axis_value` ignore NaN.
+  - `axis_resample` keeps NaN rows, so the curve breaks rather than connecting across the gap.
+  - `zoom_to_fit`'s X range skips NaN.
+
+  This touches `cursors.py`, so it needs a live test.
+- **Ranges and search:**
+  - Every Y-range computation filters with `np.isfinite`, not just a switch to nanmin: these build Python lists, where `min()` with NaN is silently order-dependent.
+  - Signal Value Search: NaN matches no operator, "≠" included.
+  - The AST "Search…" pre-fill treats NaN like `None`.
+  - The dev Signal Statistics plugin uses the nan-aware reductions.
+
+**Packaging.** `canmatrix` is declared in `pyproject.toml`. The PyInstaller spec gets `collect_submodules("canmatrix")`. The installer gains a `fileassoc_blf` task, unchecked by default. A smoke test opens the example `.blf` in a real built `dist/` copy.
+
+**Milestones.**
+1. BLF reader + frame store (synthetic BLF writer for tests; benchmark gate against the real example).
+2. DBC conversion + matching.
+3. Decode + `BlfLoader`.
+4. NaN safety, starting with the pyqtgraph prototype; live test.
+5. Controller + persistence.
+6. Dialog + open flow; live test, including cancel at each stage and drop/close during a read.
+7. Replace + session restore; live test.
+8. Packaging, with a frozen-build smoke test.
+9. Docs: `ui.md`, `api.md`, CHANGELOG, `release.md` performance step.

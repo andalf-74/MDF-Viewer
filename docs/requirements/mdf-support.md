@@ -63,7 +63,9 @@ text rather than raw `CNcomment` XML markup [REQ-MDF-042].
 
 Opening a file exposes file-level information: file name, MDF version,
 author, comment, recording start time, and recording duration
-[REQ-MDF-050]. Any of these fields that are absent or unreadable in the
+[REQ-MDF-050]. The MDF version is shown in the Measurement Info Box's
+"Format" row, e.g. "MDF 4.10", the same row a BLF measurement uses for its
+format (`bus-recordings.md` REQ-BUS-100) [REQ-MDF-053]. Any of these fields that are absent or unreadable in the
 source file are exposed as empty/unknown rather than causing the file to
 fail loading [REQ-MDF-051]. The file-level comment is likewise the
 parsed human-readable text of an MDF4 `HDcomment` block rather than its

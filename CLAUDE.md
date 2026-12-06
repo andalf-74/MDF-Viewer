@@ -330,15 +330,23 @@ Also this session: while scoping a separate, deliberately-parked effort — a "S
 - **Filed [#194](https://github.com/andalf-74/MDF-Viewer/issues/194) (Backlog)** for an unrelated, harmless `QGraphicsGridLayout::removeAt: invalid index -1` warning found while live-testing M1.
 - **Next in the Signal Calculator chain:** #190 (plugin workspace state in `.mvc`), then #191/#192, then #172. SDK stubs for #189 follow at release via `docs/release.md`'s checklist.
 
-**#195 spike → #199 (open BLF bus recordings decoded with DBC files) — grill-me done and requirements written 2026-12-06 (uncommitted); no code yet.**
-- **#195 spike:** closed. Its findings are posted on #195: a built-in loader, not a plugin; lazy decoding; our own small BLF reader instead of python-can; canmatrix for DBC.
-- **#199 grill-me:** all 20 decisions are recorded in two comments on #199.
+**#195 spike → #199 (open BLF bus recordings decoded with DBC files): requirements and reviewed architecture done 2026-12-06; no code yet. Next: plan-mode milestones, then implementation from M1.**
+- **#195 spike:** closed. Findings are on #195.
+- **#199 grill-me:** decisions Q1–Q21 are recorded in comments on #199.
+- **Q21 / #203:** J1939 transport-protocol (multi-packet) reassembly was split out into #203. It is in 2.4, scheduled straight after #199.
 - **Requirements:**
-  - New `docs/requirements/bus-recordings.md` (REQ-BUS-010–150).
-  - `file-handling.md`: REQ-FILE-014/015/055/062/109.
-  - `plotting.md`: "Invalid Samples (Gaps)", REQ-PLOT-350–354.
-  - REQ-SEARCH-033, REQ-XAXIS-025, REQ-PLUGIN-587, REQ-NFR-060/061.
-- **Next step:** architecture review.
+  - `docs/requirements/bus-recordings.md` (REQ-BUS-010–150).
+  - REQ-FILE-014–016/055/062/109, REQ-PLOT-350–354, REQ-SEARCH-033, REQ-XAXIS-025, REQ-PLUGIN-587, REQ-NFR-060/061, REQ-MDF-053.
+- **Architecture:**
+  - `docs/architecture.md`'s "BLF Bus Recordings … (#199)" entry is the reviewed design.
+  - One Plan-agent review found 5 blocking and 17 should-fix issues; all are folded in. The 6 decisions it raised are user-accepted.
+- **Headline risks:**
+  - pyqtgraph peak downsampling blanks curves containing NaN.
+  - X-Axis cursors crash on a NaN axis sample.
+  - Enum formatters crash on NaN.
+  - canmatrix's dynamic parser imports aren't bundled by PyInstaller.
+  - REQ-NFR-060's 15 s target needs numpy-batched parsing.
+  - NaN safety is also a latent MDF bugfix.
 - **Backlog follow-ups filed during the grill-me:** #200 (raw byte signals for undecoded frames), #201 (streaming frame store for very large BLFs), #202 (honor MDF invalidation bits).
 
 **#196 (optional Unit column in the Active Signals Table) implemented 2026-12-04**, scoped as a lightweight Feature (four direct questions instead of a grill-me). Decisions: toggle in both the AST context menu (checkable "Show Unit Column", next to Shorten Signal Names) and Preferences ▸ Signals; one global `Settings.ast_unit_column_visible` (not per tab, not in `.mvc`); column placed right after Name, off by default, blank for unit-less signals; the X-Axis tab's pinned axis row shows its unit too. Inserting `_COL_UNIT = 3` shifted the cursor columns, so `set_column_widths()` maps a pre-#196 6-entry `.mvc` width list by skipping the Unit column (REQ-PLOT-347). New REQ-PLOT-344–347. Test-writing gotcha found here: a `wired` MainWindow test given a real `Settings` hangs at teardown, because the MagicMock controller looks like it has unsaved work and `closeEvent` opens a real modal "Save Workspace?" box. Set `prompt_save_config_on_close = False` in such tests. 2719 tests passing (plus the known Windows-path-literal failure on macOS). `docs/ui.md`/`docs/api.md`/`CHANGELOG.md` updated.
