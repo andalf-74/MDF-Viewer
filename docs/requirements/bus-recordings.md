@@ -123,9 +123,10 @@ Every complete transfer in classical CAN frames, BAM or RTS/CTS, is
 reassembled into one message holding the announced number of bytes, taken
 from its TP.DT packets in sequence-number order [REQ-BUS-160]. A reassembled
 message's timestamp is that of its last TP.DT packet [REQ-BUS-161]. A
-reassembled message is matched by the PGN its TP.CM frame announces and the
-sender's source address, following REQ-BUS-050–052, and its signals are
-decoded like those of a single frame [REQ-BUS-162]. Reassembled messages and
+reassembled message is matched to a DBC message marked as J1939 by the PGN
+its TP.CM frame announces and the sender's source address, following
+REQ-BUS-050–051, and its signals are decoded like those of a single frame
+[REQ-BUS-162]. Reassembled messages and
 single frames with the same bus channel, matched DBC message and source
 address form one channel group, whose samples from both are in time order
 [REQ-BUS-163]. Simultaneous transfers on the same bus channel are kept apart
@@ -133,19 +134,25 @@ by their source and destination addresses; the destination address takes
 no part in matching or group naming [REQ-BUS-164]. A TP.CM or TP.DT frame
 counts as decoded, in the database dialog's preview (REQ-BUS-032) and in
 the unmatched-frame count (REQ-BUS-053), when it matches a DBC message
-itself or belongs to a transfer whose reassembled message matched one;
-otherwise it counts as unmatched [REQ-BUS-165].
+itself or belongs to a transfer whose announced PGN and sender match a DBC
+message marked as J1939, whether or not the transfer completed; otherwise
+it counts as unmatched [REQ-BUS-165]. A transfer's frames are those of both
+sides: the sender's TP.CM and TP.DT frames and the receiver's CTS,
+EndOfMsgAck and Abort frames [REQ-BUS-166].
 
 A transfer gives a message only when all of its announced TP.DT packets
 have arrived; an incomplete transfer gives no sample to any signal
 [REQ-BUS-170]. A transfer is incomplete when any of these happens before
-its last packet: the recording ends; more than 750 ms pass between the
-TP.CM frame and the first TP.DT packet or between two consecutive TP.DT
-packets (J1939-21's T1); the same sender starts a new transfer to the same
-destination; either side sends a TP.CM Abort [REQ-BUS-171]. A transfer is
-also incomplete when a TP.DT packet carries a sequence number above the
-announced packet count, or when the announced size does not fit the
-announced packet count of 7 data bytes each [REQ-BUS-172]. The
+its last packet: the recording ends; the time between two consecutive
+frames of the transfer, from either side, exceeds 750 ms for a BAM transfer
+(J1939-21's T1) or 1,250 ms for an RTS/CTS transfer (T2/T3), so that a
+receiver holding the connection with CTS frames keeps it open; the same
+sender starts a new transfer to the same destination; either side sends a
+TP.CM Abort [REQ-BUS-171]. A transfer is also incomplete when a TP.DT
+packet carries a sequence number of 0 or above the announced packet count,
+when the announced size is 0, or when the announced packet count differs
+from the size divided by 7, rounded up [REQ-BUS-172]. A transfer announcing
+8 bytes or fewer is reassembled like any other [REQ-BUS-174]. The
 measurement's file-level information shows the number of reassembled and
 of incomplete transfers in a "J1939 transfers" row, e.g. "1,203
 reassembled, 2 incomplete", when either is above zero [REQ-BUS-173].
