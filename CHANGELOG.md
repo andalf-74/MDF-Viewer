@@ -4,6 +4,8 @@ All notable changes to MDF-Viewer are documented in this file.
 
 ## [Unreleased]
 
+## [2.3.7] - 2026-12-07
+
 ### Added
 - Active Signals Table: an optional Unit column next to the signal name,
   switched on from the table's context menu ("Show Unit Column") or
